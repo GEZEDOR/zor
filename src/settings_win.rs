@@ -2353,7 +2353,7 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     draw_text(rt, tr.status_listening, &gfx.fmt_small, rect_f(pv_rc.left + 30.0, pv_rc.bottom - 24.0, pv_rc.left + 110.0, pv_rc.bottom - 2.0), dot_col);
                     let pv_lang = rect_f(pv_rc.right - 106.0, fcy - 8.0, pv_rc.right - 78.0, fcy + 8.0);
                     fill_round_rect(rt, pv_lang, 5.0, pal.surface);
-                    draw_text(rt, "RU", &gfx.fmt_small_center, pv_lang, pal.text_secondary);
+                    draw_text(rt, if ru { "RU" } else { "EN" }, &gfx.fmt_small_center, pv_lang, pal.text_secondary);
                     draw_icon_check(rt, stroke, pv_rc.right - 56.0, fcy, 4.8, pal.accent);
                     draw_icon_close(rt, stroke, pv_rc.right - 36.0, fcy, 4.5, pal.text_muted);
                     draw_icon_settings(rt, stroke, pv_rc.right - 18.0, fcy, 4.8, pal.text_muted);
@@ -3179,7 +3179,7 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     if let Some(hb) = hitboxes.iter().find(|h| h.action == hover) {
                         let max_tip_w = 370.0f32.min(w - SIDEBAR_W - 36.0);
                         let (mw, _) = gfx.d2d.measure_text(tip, &gfx.fmt_card_wrap, max_tip_w - 22.0, 120.0);
-                        let tip_w = (mw.ceil() + 24.0).clamp(110.0, max_tip_w);
+                        let tip_w = (mw.ceil() + 24.0).clamp(48.0, max_tip_w);
                         let (_, th) = gfx.d2d.measure_text(tip, &gfx.fmt_card_wrap, tip_w - 22.0, 120.0);
                         let tip_h = (th.ceil() + 14.0).clamp(30.0, 84.0);
                         let min_tx = if matches!(hover, HitAction::VersionBadge | HitAction::TriggerUpdate) { 12.0 } else { SIDEBAR_W + 18.0 };
