@@ -1,7 +1,7 @@
 use crate::config::{
     AccentColor, ActivationMode, AppConfig, AppTargetBinding, CustomHotkey, LanguageMode,
-    OverlayAnchor, OverlayGeometry, OverlayStyle, PasteMethod, PunctuationMode, ThemeMode,
-    UiLanguage,
+    OverlayAnchor, OverlayBgMode, OverlayBorderStyle, OverlayCorners, OverlayGeometry,
+    OverlayIndicator, OverlayStyle, PasteMethod, PunctuationMode, ThemeMode, UiLanguage,
 };
 use crate::d2d::{
     D2dEngine, WEIGHT_MEDIUM, WEIGHT_NORMAL, WEIGHT_SEMIBOLD, brush, draw_icon_check,
@@ -83,8 +83,9 @@ pub enum SettingsTab {
     Overview = 0,
     General = 1,
     Panel = 2,
-    Commands = 3,
-    History = 4,
+    Personalization = 3,
+    Commands = 4,
+    History = 5,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +97,15 @@ enum HitAction {
     Theme(ThemeMode),
     Accent(AccentColor),
     TogglePalettePopover,
+    ToggleBgPalettePopover,
     PickPopoverColor(u8, u8, u8),
+    PickBgPopoverColor(u8, u8, u8),
+    OverlayBg(OverlayBgMode),
+    OverlayOpacity(u8),
+    OverlayBorder(OverlayBorderStyle),
+    OverlayFontSize(u8),
+    OverlayCorners(OverlayCorners),
+    OverlayIndicator(OverlayIndicator),
     Mode(ActivationMode),
     Lang(LanguageMode),
     Punct(PunctuationMode),
@@ -164,6 +173,7 @@ struct SettingsState {
     editing_keywords: bool,
     editing_search: bool,
     palette_open: bool,
+    bg_palette_open: bool,
     picking_window: bool,
     open_windows: Vec<RunningWindow>,
     search_query: String,
@@ -198,6 +208,7 @@ impl Default for SettingsState {
             editing_keywords: false,
             editing_search: false,
             palette_open: false,
+            bg_palette_open: false,
             picking_window: false,
             open_windows: Vec::new(),
             search_query: String::new(),
@@ -814,14 +825,27 @@ unsafe extern "system" fn settings_wnd_proc(
                         break;
                     }
                 }
-                (found, st.main_hwnd, st.palette_open, inside, st.config.ui_language)
+                (
+                    found,
+                    st.main_hwnd,
+                    st.palette_open || st.bg_palette_open,
+                    inside,
+                    st.config.ui_language,
+                )
             });
 
-            if was_popover_open && !clicked_inside_popover && action != HitAction::TogglePalettePopover {
-                SSTATE.with(|s| s.borrow_mut().palette_open = false);
+            if was_popover_open
+                && !clicked_inside_popover
+                && action != HitAction::TogglePalettePopover
+                && action != HitAction::ToggleBgPalettePopover
+            {
+                SSTATE.with(|s| {
+                    let mut st = s.borrow_mut();
+                    st.palette_open = false;
+                    st.bg_palette_open = false;
+                });
                 unsafe {
                     InvalidateRect(hwnd, ptr::null(), 0);
-                    UpdateWindow(hwnd);
                 }
                 return 0;
             }
@@ -860,6 +884,7 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.editing_keywords = false;
                             st.editing_search = false;
                             st.palette_open = false;
+                            st.bg_palette_open = false;
                             st.picking_window = false;
                             tab_changed = true;
                         }
@@ -880,12 +905,47 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                         HitAction::TogglePalettePopover => {
                             st.palette_open = !st.palette_open;
+                            st.bg_palette_open = false;
+                        }
+                        HitAction::ToggleBgPalettePopover => {
+                            st.bg_palette_open = !st.bg_palette_open;
+                            st.palette_open = false;
                         }
                         HitAction::PickPopoverColor(r, g, b) => {
                             let ac = AccentColor::Custom { r, g, b };
                             st.config.accent = ac;
                             st.palette_open = false;
                             theme_changed = Some((st.config.theme, ac));
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
+                        HitAction::PickBgPopoverColor(r, g, b) => {
+                            st.config.overlay_look.bg = OverlayBgMode::Custom { r, g, b };
+                            st.bg_palette_open = false;
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
+                        HitAction::OverlayBg(m) => {
+                            st.config.overlay_look.bg = m;
+                            st.bg_palette_open = false;
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
+                        HitAction::OverlayOpacity(op) => {
+                            st.config.overlay_look.opacity = op;
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
+                        HitAction::OverlayBorder(b) => {
+                            st.config.overlay_look.border = b;
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
+                        HitAction::OverlayFontSize(fs) => {
+                            st.config.overlay_look.font_size = fs;
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
+                        HitAction::OverlayCorners(c) => {
+                            st.config.overlay_look.corners = c;
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
+                        HitAction::OverlayIndicator(ind) => {
+                            st.config.overlay_look.indicator = ind;
                             notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
                         }
                         HitAction::Mode(m) => {
@@ -1036,16 +1096,9 @@ unsafe extern "system" fn settings_wnd_proc(
                             let keep_ui_lang = st.config.ui_language;
                             let mut def = AppConfig::default();
                             def.ui_language = keep_ui_lang;
-                            if st.keywords_hwnd != 0 {
-                                unsafe {
-                                    SetWindowTextW(
-                                        st.keywords_hwnd as HWND,
-                                        to_wide(&def.voice_send_words).as_ptr(),
-                                    );
-                                }
-                            }
                             st.config = def;
                             st.palette_open = false;
+                            st.bg_palette_open = false;
                             theme_changed = Some((st.config.theme, st.config.accent));
                             notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
                             toast = Some(if keep_ui_lang == UiLanguage::Ru {
@@ -1229,18 +1282,21 @@ unsafe fn draw_setting_card_shell(
         if hovered { pal.accent } else { pal.border },
     );
     let text_right = (rc.right - right_reserve).max(rc.left + 120.0);
+    let compact = (rc.bottom - rc.top) <= 50.0;
+    let t_top = if compact { rc.top + 5.0 } else { rc.top + 8.0 };
+    let d_top = if compact { rc.top + 23.0 } else { rc.top + 28.0 };
     draw_text(
         rt,
         title,
         fmt_title,
-        rect_f(rc.left + 14.0, rc.top + 8.0, text_right, rc.top + 28.0),
+        rect_f(rc.left + 14.0, t_top, text_right, t_top + 19.0),
         pal.text,
     );
     draw_text(
         rt,
         desc,
         fmt_desc,
-        rect_f(rc.left + 14.0, rc.top + 28.0, text_right, rc.top + 48.0),
+        rect_f(rc.left + 14.0, d_top, text_right, d_top + 18.0),
         pal.text_muted,
     );
 }
@@ -1277,6 +1333,7 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
         let editing_kw = st.editing_keywords;
         let editing_srch = st.editing_search;
         let palette_open = st.palette_open;
+        let bg_palette_open = st.bg_palette_open;
         let picking_window = st.picking_window;
         let open_windows = st.open_windows.clone();
         let scroll_y = st.scroll_y;
@@ -1362,14 +1419,14 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
             let nav_items = [
                 (
                     SettingsTab::Overview,
-                    if cfg.ui_language == UiLanguage::Ru {
-                        "Обзор".to_string()
-                    } else {
-                        "Overview".to_string()
-                    },
+                    if cfg.ui_language == UiLanguage::Ru { "Обзор".to_string() } else { "Overview".to_string() },
                 ),
                 (SettingsTab::General, tr.tab_general.to_string()),
                 (SettingsTab::Panel, tr.tab_panel.to_string()),
+                (
+                    SettingsTab::Personalization,
+                    if cfg.ui_language == UiLanguage::Ru { "Персонализация".to_string() } else { "Personalization".to_string() },
+                ),
                 (SettingsTab::Commands, tr.tab_apps.to_string()),
                 (
                     SettingsTab::History,
@@ -1397,7 +1454,8 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                 match t {
                     SettingsTab::Overview => draw_icon_home(rt, stroke, icx, icy, 6.2, ic_col),
                     SettingsTab::General => draw_icon_settings(rt, stroke, icx, icy, 6.2, ic_col),
-                    SettingsTab::Panel => draw_icon_palette(rt, icx, icy, 7.5, &pal, act, hov),
+                    SettingsTab::Panel => draw_icon_mic(rt, &gfx.d2d.factory, stroke, icx, icy, 6.2, ic_col),
+                    SettingsTab::Personalization => draw_icon_palette(rt, icx, icy, 7.5, &pal, act, hov),
                     SettingsTab::Commands => draw_icon_check(rt, stroke, icx, icy, 6.0, ic_col),
                     SettingsTab::History => draw_icon_history(rt, stroke, icx, icy, 6.4, ic_col),
                 }
@@ -1430,6 +1488,14 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                 ),
                 SettingsTab::General => (tr.tab_general, tr.page_general_sub),
                 SettingsTab::Panel => (tr.tab_panel, tr.page_panel_sub),
+                SettingsTab::Personalization => (
+                    if cfg.ui_language == UiLanguage::Ru { "Персонализация" } else { "Personalization" },
+                    if cfg.ui_language == UiLanguage::Ru {
+                        "Тема, цвета, фон, прозрачность, шрифт и индикатор панели"
+                    } else {
+                        "Theme, colors, overlay background, opacity, font, and indicator"
+                    },
+                ),
                 SettingsTab::Commands => (tr.tab_apps, tr.page_apps_sub),
                 SettingsTab::History => (tr.tab_history, tr.page_history_sub),
             };
@@ -1836,24 +1902,127 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     }
                     y += sty_h + gap;
 
-                    let th_h = 56.0;
-                    let th_rc = rect_f(cx0, y, cx1, y + th_h);
+                    let rst_h = 56.0;
+                    let rst_rc = rect_f(cx0, y, cx1, y + rst_h);
+                    draw_setting_card_shell(rt, rst_rc, tr.title_reset, tr.desc_reset, 114.0, hover == HitAction::ResetPanel, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                    let rst_btn = rect_f(cx1 - 100.0, y + 14.0, cx1 - 14.0, y + 42.0);
+                    draw_pill_choice(rt, rst_btn, tr.btn_reset, &gfx.fmt_btn, false, hover == HitAction::ResetPanel, &pal);
+                    hitboxes.push(HitBox { rc: rst_btn, action: HitAction::ResetPanel });
+                    y += rst_h + gap;
+                    content_end_y = y + scroll_y + 12.0;
+                }
+                SettingsTab::Personalization => {
+                    let card_h = 46.0;
+                    let gap = 7.0;
+                    let ru = cfg.ui_language == UiLanguage::Ru;
+                    let look = cfg.overlay_look;
+
+                    // Live Overlay Preview (shows background, opacity, border, corners, font size, indicator in real time!)
+                    let pv_h = 84.0;
+                    let pv_stage = rect_f(cx0, y, cx1, y + pv_h);
+                    fill_round_rect(rt, pv_stage, 12.0, pal.input_bg);
+                    stroke_round_rect(rt, pv_stage, 12.0, 1.0, pal.border);
+
+                    // Subtle wallpaper dots behind preview so opacity changes are visibly obvious
+                    for gx in 0..11 {
+                        for gy in 0..3 {
+                            let dx = cx0 + 28.0 + (gx as f32) * 50.0;
+                            let dy = y + 18.0 + (gy as f32) * 24.0;
+                            if let Some(db) = brush(rt, pal.border) {
+                                rt.FillEllipse(&D2D1_ELLIPSE { point: pt_f(dx, dy), radiusX: 1.5, radiusY: 1.5 }, &db);
+                            }
+                        }
+                    }
+
+                    let (pbg_r, pbg_g, pbg_b) = match look.bg {
+                        OverlayBgMode::Theme => pal.bg_rgb,
+                        OverlayBgMode::AccentTint => {
+                            let (ar, ag, ab) = accent_rgb(cfg.accent);
+                            if pal.is_dark {
+                                (
+                                    (14.0 + ar as f32 * 0.16).min(255.0) as u8,
+                                    (12.0 + ag as f32 * 0.16).min(255.0) as u8,
+                                    (20.0 + ab as f32 * 0.20).min(255.0) as u8,
+                                )
+                            } else {
+                                (
+                                    (244.0 - (255.0 - ar as f32) * 0.10).clamp(210.0, 255.0) as u8,
+                                    (244.0 - (255.0 - ag as f32) * 0.10).clamp(210.0, 255.0) as u8,
+                                    (248.0 - (255.0 - ab as f32) * 0.10).clamp(210.0, 255.0) as u8,
+                                )
+                            }
+                        }
+                        OverlayBgMode::Custom { r, g, b } => (r, g, b),
+                    };
+                    let p_alpha = (look.opacity.clamp(50, 100) as f32) / 100.0;
+                    let p_lum = 0.299 * (pbg_r as f32) + 0.587 * (pbg_g as f32) + 0.114 * (pbg_b as f32);
+                    let p_text_col = if p_lum > 145.0 { rgba(20, 20, 28, 1.0) } else { rgba(245, 246, 250, 1.0) };
+
+                    let card_w = 400.0f32.min(cw - 32.0);
+                    let card_x = (cx0 + cx1 - card_w) * 0.5;
+                    let pv_rc = rect_f(card_x, y + 10.0, card_x + card_w, y + pv_h - 10.0);
+                    let pv_r = look.corners.radius_dip().min(20.0);
+                    fill_round_rect(rt, pv_rc, pv_r, rgba(pbg_r, pbg_g, pbg_b, p_alpha));
+                    match look.border {
+                        OverlayBorderStyle::Subtle => stroke_round_rect(rt, pv_rc, pv_r, 1.0, pal.border),
+                        OverlayBorderStyle::Accent => stroke_round_rect(rt, pv_rc, pv_r, 1.3, pal.accent),
+                        OverlayBorderStyle::None => {}
+                    }
+                    let sample = if ru { "Привет! Голосовой ввод готов." } else { "Hello! Voice dictation ready." };
+                    let pv_fmt = match look.font_size {
+                        13 => &gfx.fmt_small,
+                        18 => &gfx.fmt_brand,
+                        _ => &gfx.fmt_card_title,
+                    };
+                    draw_text(rt, sample, pv_fmt, rect_f(pv_rc.left + 14.0, pv_rc.top + 6.0, pv_rc.right - 14.0, pv_rc.top + 32.0), p_text_col);
+                    if let Some(db) = brush(rt, pal.divider) {
+                        rt.DrawLine(pt_f(pv_rc.left + 12.0, pv_rc.bottom - 26.0), pt_f(pv_rc.right - 12.0, pv_rc.bottom - 26.0), &db, 1.0, None);
+                    }
+                    let fcy = pv_rc.bottom - 13.0;
+                    let dot_col = rgba(239, 68, 68, 1.0);
+                    match look.indicator {
+                        OverlayIndicator::Dot => {
+                            if let Some(gb) = brush(rt, rgba(239, 68, 68, 0.28)) {
+                                rt.FillEllipse(&D2D1_ELLIPSE { point: pt_f(pv_rc.left + 18.0, fcy), radiusX: 6.0, radiusY: 6.0 }, &gb);
+                            }
+                            if let Some(db) = brush(rt, dot_col) {
+                                rt.FillEllipse(&D2D1_ELLIPSE { point: pt_f(pv_rc.left + 18.0, fcy), radiusX: 3.0, radiusY: 3.0 }, &db);
+                            }
+                        }
+                        OverlayIndicator::Wave => {
+                            for (i, bh) in [6.0f32, 11.0, 8.0, 12.0].iter().enumerate() {
+                                let bx = pv_rc.left + 13.0 + (i as f32) * 3.3;
+                                fill_round_rect(rt, rect_f(bx, fcy - bh * 0.5, bx + 2.0, fcy + bh * 0.5), 1.0, dot_col);
+                            }
+                        }
+                    }
+                    draw_text(rt, tr.status_listening, &gfx.fmt_small, rect_f(pv_rc.left + 30.0, pv_rc.bottom - 24.0, pv_rc.left + 110.0, pv_rc.bottom - 2.0), dot_col);
+                    let pv_lang = rect_f(pv_rc.right - 106.0, fcy - 8.0, pv_rc.right - 78.0, fcy + 8.0);
+                    fill_round_rect(rt, pv_lang, 5.0, pal.surface);
+                    draw_text(rt, "RU", &gfx.fmt_small_center, pv_lang, pal.text_secondary);
+                    draw_icon_check(rt, stroke, pv_rc.right - 56.0, fcy, 4.8, pal.accent);
+                    draw_icon_close(rt, stroke, pv_rc.right - 36.0, fcy, 4.5, pal.text_muted);
+                    draw_icon_settings(rt, stroke, pv_rc.right - 18.0, fcy, 4.8, pal.text_muted);
+                    y += pv_h + 10.0;
+
+                    // 1. Theme
+                    let th_rc = rect_f(cx0, y, cx1, y + card_h);
                     draw_setting_card_shell(rt, th_rc, tr.title_theme, tr.desc_theme, 234.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
                     for (i, (tm, lbl)) in [(ThemeMode::System, tr.theme_system), (ThemeMode::Dark, tr.theme_dark), (ThemeMode::Light, tr.theme_light)].iter().enumerate() {
-                        let brc = rect_f(cx1 - 222.0 + (i as f32) * 72.0, y + 14.0, cx1 - 156.0 + (i as f32) * 72.0, y + 42.0);
+                        let brc = rect_f(cx1 - 222.0 + (i as f32) * 72.0, y + 10.0, cx1 - 156.0 + (i as f32) * 72.0, y + 36.0);
                         draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, cfg.theme == *tm, hover == HitAction::Theme(*tm), &pal);
                         hitboxes.push(HitBox { rc: brc, action: HitAction::Theme(*tm) });
                     }
-                    y += th_h + gap;
+                    y += card_h + gap;
 
-                    let ac_h = 62.0;
-                    let ac_rc = rect_f(cx0, y, cx1, y + ac_h);
-                    draw_setting_card_shell(rt, ac_rc, tr.title_accent, tr.desc_accent, 274.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    let sw_size = 30.0;
-                    let sw_gap = 7.0;
+                    // 2. Accent Color
+                    let ac_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(rt, ac_rc, tr.title_accent, tr.desc_accent, 260.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                    let sw_size = 26.0;
+                    let sw_gap = 6.0;
                     let total_sw_w = 7.0 * sw_size + 6.0 * sw_gap;
                     let sw_start_x = cx1 - 14.0 - total_sw_w;
-                    let sw_cy = y + ac_h * 0.5;
+                    let sw_cy = y + card_h * 0.5;
                     for (i, &ac) in AccentColor::PRESETS.iter().enumerate() {
                         let cx = sw_start_x + sw_size * 0.5 + (i as f32) * (sw_size + sw_gap);
                         let sw_rc = rect_f(cx - sw_size * 0.5, sw_cy - sw_size * 0.5, cx + sw_size * 0.5, sw_cy + sw_size * 0.5);
@@ -1877,21 +2046,160 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     let is_custom = matches!(cfg.accent, AccentColor::Custom { .. }) || palette_open;
                     draw_icon_palette(rt, pal_cx, sw_cy, sw_size * 0.5, &pal, is_custom, hover == HitAction::TogglePalettePopover);
                     hitboxes.push(HitBox { rc: pal_btn_rc, action: HitAction::TogglePalettePopover });
-                    y += ac_h + gap;
+                    y += card_h + gap;
 
-                    let rst_h = 56.0;
-                    let rst_rc = rect_f(cx0, y, cx1, y + rst_h);
-                    draw_setting_card_shell(rt, rst_rc, tr.title_reset, tr.desc_reset, 114.0, hover == HitAction::ResetPanel, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    let rst_btn = rect_f(cx1 - 100.0, y + 14.0, cx1 - 14.0, y + 42.0);
-                    draw_pill_choice(rt, rst_btn, tr.btn_reset, &gfx.fmt_btn, false, hover == HitAction::ResetPanel, &pal);
-                    hitboxes.push(HitBox { rc: rst_btn, action: HitAction::ResetPanel });
-                    y += rst_h + gap;
+                    // 3. Overlay Background Color
+                    let bg_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        bg_rc,
+                        if ru { "Фон текстовой панели" } else { "Overlay background" },
+                        if ru { "Цвет фона всплывающей карточки" } else { "Background color of the overlay" },
+                        230.0,
+                        false,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    let bg_theme_rc = rect_f(cx1 - 216.0, y + 10.0, cx1 - 140.0, y + 36.0);
+                    let bg_tint_rc = rect_f(cx1 - 134.0, y + 10.0, cx1 - 56.0, y + 36.0);
+                    draw_pill_choice(rt, bg_theme_rc, if ru { "Как тема" } else { "Theme" }, &gfx.fmt_small_center, look.bg == OverlayBgMode::Theme, hover == HitAction::OverlayBg(OverlayBgMode::Theme), &pal);
+                    draw_pill_choice(rt, bg_tint_rc, if ru { "Оттенок" } else { "Tinted" }, &gfx.fmt_small_center, look.bg == OverlayBgMode::AccentTint, hover == HitAction::OverlayBg(OverlayBgMode::AccentTint), &pal);
+                    hitboxes.push(HitBox { rc: bg_theme_rc, action: HitAction::OverlayBg(OverlayBgMode::Theme) });
+                    hitboxes.push(HitBox { rc: bg_tint_rc, action: HitAction::OverlayBg(OverlayBgMode::AccentTint) });
 
-                    if palette_open {
+                    let bg_pal_cx = cx1 - 27.0;
+                    let bg_pal_cy = y + card_h * 0.5;
+                    let bg_pal_rc = rect_f(bg_pal_cx - 13.0, bg_pal_cy - 13.0, bg_pal_cx + 13.0, bg_pal_cy + 13.0);
+                    let is_bg_custom = matches!(look.bg, OverlayBgMode::Custom { .. }) || bg_palette_open;
+                    draw_icon_palette(rt, bg_pal_cx, bg_pal_cy, 13.0, &pal, is_bg_custom, hover == HitAction::ToggleBgPalettePopover);
+                    hitboxes.push(HitBox { rc: bg_pal_rc, action: HitAction::ToggleBgPalettePopover });
+                    y += card_h + gap;
+
+                    // 4. Overlay Opacity
+                    let op_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        op_rc,
+                        if ru { "Прозрачность панели" } else { "Overlay opacity" },
+                        if ru { "Степень прозрачности окна диктовки" } else { "Transparency of the overlay" },
+                        230.0,
+                        false,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    for (i, &(op, lbl)) in [(100u8, "100%"), (92, "92%"), (85, "85%"), (75, "75%")].iter().enumerate() {
+                        let brc = rect_f(cx1 - 218.0 + (i as f32) * 52.0, y + 10.0, cx1 - 172.0 + (i as f32) * 52.0, y + 36.0);
+                        let act = look.opacity == op || (op == 100 && look.opacity == 96);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, act, hover == HitAction::OverlayOpacity(op), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::OverlayOpacity(op) });
+                    }
+                    y += card_h + gap;
+
+                    // 5. Overlay Border
+                    let bd_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        bd_rc,
+                        if ru { "Рамка панели" } else { "Overlay border" },
+                        if ru { "Стиль обводки по контуру" } else { "Outline style around the overlay" },
+                        224.0,
+                        false,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    let bd_opts = [
+                        (OverlayBorderStyle::Subtle, if ru { "Обычная" } else { "Subtle" }),
+                        (OverlayBorderStyle::Accent, if ru { "Акцент" } else { "Accent" }),
+                        (OverlayBorderStyle::None, if ru { "Нет" } else { "None" }),
+                    ];
+                    for (i, &(bs, lbl)) in bd_opts.iter().enumerate() {
+                        let brc = rect_f(cx1 - 212.0 + (i as f32) * 68.0, y + 10.0, cx1 - 150.0 + (i as f32) * 68.0, y + 36.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, look.border == bs, hover == HitAction::OverlayBorder(bs), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::OverlayBorder(bs) });
+                    }
+                    y += card_h + gap;
+
+                    // 6. Font Size
+                    let fs_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        fs_rc,
+                        if ru { "Размер текста" } else { "Overlay font size" },
+                        if ru { "Крупность шрифта на панели" } else { "Text size inside the overlay" },
+                        196.0,
+                        false,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    for (i, &(fs, lbl)) in [(13u8, "S (13)"), (15, "M (15)"), (18, "L (18)")].iter().enumerate() {
+                        let brc = rect_f(cx1 - 186.0 + (i as f32) * 59.0, y + 10.0, cx1 - 133.0 + (i as f32) * 59.0, y + 36.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, look.font_size == fs, hover == HitAction::OverlayFontSize(fs), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::OverlayFontSize(fs) });
+                    }
+                    y += card_h + gap;
+
+                    // 7. Corner Radius
+                    let cr_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        cr_rc,
+                        if ru { "Скругление углов" } else { "Corner radius" },
+                        if ru { "Форма углов карточки" } else { "Corner roundness" },
+                        224.0,
+                        false,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    let cr_opts = [
+                        (OverlayCorners::Sharp, if ru { "Острые" } else { "Sharp" }),
+                        (OverlayCorners::Medium, if ru { "Средние" } else { "Medium" }),
+                        (OverlayCorners::Pill, if ru { "Сильные" } else { "Pill" }),
+                    ];
+                    for (i, &(c, lbl)) in cr_opts.iter().enumerate() {
+                        let brc = rect_f(cx1 - 212.0 + (i as f32) * 68.0, y + 10.0, cx1 - 150.0 + (i as f32) * 68.0, y + 36.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, look.corners == c, hover == HitAction::OverlayCorners(c), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::OverlayCorners(c) });
+                    }
+                    y += card_h + gap;
+
+                    // 8. Voice Indicator
+                    let ind_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        ind_rc,
+                        if ru { "Индикатор голоса" } else { "Voice indicator" },
+                        if ru { "Пульсирующая точка или эквалайзер" } else { "Pulsing dot or waveform bars" },
+                        178.0,
+                        false,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    for (i, &(ind, lbl)) in [
+                        (OverlayIndicator::Dot, if ru { "Точка" } else { "Dot" }),
+                        (OverlayIndicator::Wave, if ru { "Волна" } else { "Wave" }),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        let brc = rect_f(cx1 - 166.0 + (i as f32) * 80.0, y + 10.0, cx1 - 92.0 + (i as f32) * 80.0, y + 36.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, look.indicator == ind, hover == HitAction::OverlayIndicator(ind), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::OverlayIndicator(ind) });
+                    }
+
+                    // Floating Rounded Color Popover (Accent OR Overlay Background!)
+                    if palette_open || bg_palette_open {
+                        let is_bg_pop = bg_palette_open;
+                        let anchor_rc = if is_bg_pop { bg_rc } else { ac_rc };
                         let pop_w = 220.0;
                         let pop_h = 164.0;
                         let pop_x = (cx1 - pop_w - 6.0).max(cx0);
-                        let pop_y = (ac_rc.top - pop_h - 8.0).max(14.0);
+                        let pop_y = (anchor_rc.bottom + 6.0).min(h - pop_h - 12.0);
                         let prc = rect_f(pop_x, pop_y, pop_x + pop_w, pop_y + pop_h);
                         popover_rect = Some(prc);
 
@@ -1900,17 +2208,33 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         stroke_round_rect(rt, prc, 14.0, 1.2, pal.border);
                         draw_text(rt, tr.palette_title, &gfx.fmt_small, rect_f(prc.left + 14.0, prc.top + 10.0, prc.right - 14.0, prc.top + 26.0), pal.text_muted);
 
+                        let bg_swatches: &[(u8, u8, u8)] = &[
+                            (14, 14, 18), (18, 16, 28), (24, 16, 36), (15, 23, 42), (12, 26, 30), (16, 28, 22),
+                            (28, 25, 23), (36, 18, 30), (42, 24, 58), (24, 34, 62), (20, 44, 48), (24, 44, 34),
+                            (40, 38, 46), (58, 28, 72), (38, 48, 86), (26, 62, 68), (52, 34, 36), (62, 48, 28),
+                            (246, 246, 250), (243, 238, 255), (235, 244, 255), (236, 253, 245), (255, 244, 235), (255, 240, 246),
+                        ];
+                        let list = if is_bg_pop { bg_swatches } else { PALETTE_COLORS };
                         let cols = 6;
                         let cell = 28.0;
                         let cgap = 5.0;
-                        for (idx, &(r, g, b)) in PALETTE_COLORS.iter().enumerate() {
+                        for (idx, &(r, g, b)) in list.iter().enumerate() {
                             let row = idx / cols;
                             let col = idx % cols;
                             let px = prc.left + 14.0 + (col as f32) * (cell + cgap) + cell * 0.5;
                             let py = prc.top + 34.0 + (row as f32) * (cell + cgap) + cell * 0.5;
                             let cell_rc = rect_f(px - cell * 0.5, py - cell * 0.5, px + cell * 0.5, py + cell * 0.5);
-                            let act = cfg.accent == AccentColor::Custom { r, g, b };
-                            let hov = hover == HitAction::PickPopoverColor(r, g, b);
+                            let act_hit = if is_bg_pop {
+                                HitAction::PickBgPopoverColor(r, g, b)
+                            } else {
+                                HitAction::PickPopoverColor(r, g, b)
+                            };
+                            let act = if is_bg_pop {
+                                look.bg == OverlayBgMode::Custom { r, g, b }
+                            } else {
+                                cfg.accent == AccentColor::Custom { r, g, b }
+                            };
+                            let hov = hover == act_hit;
                             if act || hov {
                                 if let Some(rb) = brush(rt, pal.text) {
                                     rt.DrawEllipse(&D2D1_ELLIPSE { point: pt_f(px, py), radiusX: cell * 0.5 - 1.0, radiusY: cell * 0.5 - 1.0 }, &rb, 1.6, None);
@@ -1919,10 +2243,10 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                             if let Some(cb) = brush(rt, rgba(r, g, b, 1.0)) {
                                 rt.FillEllipse(&D2D1_ELLIPSE { point: pt_f(px, py), radiusX: cell * 0.5 - 3.5, radiusY: cell * 0.5 - 3.5 }, &cb);
                             }
-                            hitboxes.push(HitBox { rc: cell_rc, action: HitAction::PickPopoverColor(r, g, b) });
+                            hitboxes.push(HitBox { rc: cell_rc, action: act_hit });
                         }
                     }
-                    content_end_y = y + scroll_y + 12.0;
+                    content_end_y = 0.0;
                 }
                 SettingsTab::Commands => {
                     let card_h = 56.0;

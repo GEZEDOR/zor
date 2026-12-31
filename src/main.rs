@@ -778,6 +778,7 @@ unsafe extern "system" fn main_wnd_proc(
                     let appearance_changed = new_cfg.ui_language != app.config.ui_language
                         || new_cfg.theme != app.config.theme
                         || new_cfg.accent != app.config.accent
+                        || new_cfg.overlay_look != app.config.overlay_look
                         || new_cfg.show_copy_btn != app.config.show_copy_btn;
                     app.config = new_cfg;
                     app.history.apply_limit(app.config.history_limit);
@@ -788,6 +789,7 @@ unsafe extern "system" fn main_wnd_proc(
                             app.config.ui_language,
                             app.config.theme,
                             app.config.accent,
+                            app.config.overlay_look,
                             app.config.show_copy_btn,
                         );
                         let new_icon = create_tray_icon(theme::accent_rgb(app.config.accent));
@@ -1181,6 +1183,7 @@ fn main() {
         config.ui_language,
         config.theme,
         config.accent,
+        config.overlay_look,
         config.show_copy_btn,
     ) {
         Ok(o) => o,

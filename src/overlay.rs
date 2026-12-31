@@ -1,11 +1,14 @@
-use crate::config::{AccentColor, OverlayAnchor, OverlayGeometry, OverlayStyle, ThemeMode, UiLanguage};
+use crate::config::{
+    AccentColor, OverlayAnchor, OverlayAppearance, OverlayBgMode, OverlayBorderStyle,
+    OverlayGeometry, OverlayIndicator, OverlayStyle, ThemeMode, UiLanguage,
+};
 use crate::d2d::{
     D2dEngine, WEIGHT_NORMAL, WEIGHT_SEMIBOLD, brush, draw_icon_check, draw_icon_close,
     draw_icon_copy, draw_icon_pause, draw_icon_play, draw_icon_settings, draw_text,
     fill_round_rect, pt_f, rect_f, rgba, stroke_round_rect,
 };
 use crate::i18n;
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, accent_rgb};
 use std::cell::RefCell;
 use std::ptr;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U};
@@ -54,7 +57,6 @@ const MAX_WIDTH: f32 = 1200.0;
 const MIN_HEIGHT_COMPACT: f32 = 48.0;
 const MIN_HEIGHT_CARD: f32 = 84.0;
 const MAX_HEIGHT: f32 = 380.0;
-const CORNER_RADIUS: f32 = 16.0;
 const EDGE_HIT: f32 = 7.0;
 
 const FOOTER_H: f32 = 32.0;
@@ -119,6 +121,9 @@ struct OverlayState {
     theme_mode: ThemeMode,
     accent: AccentColor,
     palette: ThemePalette,
+    look: OverlayAppearance,
+    bg_rgb_eff: (u8, u8, u8),
+    text_rgb_eff: (u8, u8, u8),
     show_copy_btn: bool,
     orig_edit_proc: WNDPROC,
     geom: OverlayGeometry,
@@ -153,6 +158,9 @@ impl Default for OverlayState {
             theme_mode: ThemeMode::System,
             accent: AccentColor::Purple,
             palette: ThemePalette::resolve(ThemeMode::Dark, AccentColor::Purple),
+            look: OverlayAppearance::default(),
+            bg_rgb_eff: (17, 17, 21),
+            text_rgb_eff: (245, 246, 250),
             show_copy_btn: true,
             orig_edit_proc: None,
             geom: OverlayGeometry::default(),
@@ -461,20 +469,47 @@ fn layout_edit_child(hwnd: HWND, w_px: i32, h_px: i32, edit_hwnd: isize, badge_l
     }
 }
 
+fn resolve_overlay_bg_text(pal: &ThemePalette, accent: AccentColor, look: &OverlayAppearance) -> ((u8, u8, u8), (u8, u8, u8)) {
+    let bg_rgb = match look.bg {
+        OverlayBgMode::Theme => pal.bg_rgb,
+        OverlayBgMode::AccentTint => {
+            let (ar, ag, ab) = accent_rgb(accent);
+            if pal.is_dark {
+                (
+                    (14.0 + ar as f32 * 0.16).min(255.0) as u8,
+                    (12.0 + ag as f32 * 0.16).min(255.0) as u8,
+                    (20.0 + ab as f32 * 0.20).min(255.0) as u8,
+                )
+            } else {
+                (
+                    (244.0 - (255.0 - ar as f32) * 0.10).clamp(210.0, 255.0) as u8,
+                    (244.0 - (255.0 - ag as f32) * 0.10).clamp(210.0, 255.0) as u8,
+                    (248.0 - (255.0 - ab as f32) * 0.10).clamp(210.0, 255.0) as u8,
+                )
+            }
+        }
+        OverlayBgMode::Custom { r, g, b } => (r, g, b),
+    };
+    let lum = 0.299 * (bg_rgb.0 as f32) + 0.587 * (bg_rgb.1 as f32) + 0.114 * (bg_rgb.2 as f32);
+    let text_rgb = if lum > 145.0 { (20, 20, 28) } else { (245, 246, 250) };
+    (bg_rgb, text_rgb)
+}
+
 fn ensure_round_rgn(hwnd: HWND, w_px: i32, h_px: i32) {
-    let need = STATE.with(|s| {
+    let (need, corner_dip) = STATE.with(|s| {
         let mut st = s.borrow_mut();
+        let rad = st.look.corners.radius_dip();
         if st.rgn_w != w_px || st.rgn_h != h_px {
             st.rgn_w = w_px;
             st.rgn_h = h_px;
-            true
+            (true, rad)
         } else {
-            false
+            (false, rad)
         }
     });
     if need {
         let scale = dpi_scale(hwnd);
-        let r = (CORNER_RADIUS * scale).round() as i32;
+        let r = (corner_dip * 2.0 * scale).round() as i32;
         unsafe {
             let rgn = CreateRoundRectRgn(0, 0, w_px + 1, h_px + 1, r, r);
             SetWindowRgn(hwnd, rgn, 1);
@@ -582,12 +617,14 @@ impl OverlayWindow {
         ui_lang: UiLanguage,
         theme_mode: ThemeMode,
         accent: AccentColor,
+        look: OverlayAppearance,
         show_copy_btn: bool,
     ) -> Result<Self, String> {
         let d2d = D2dEngine::new()?;
+        let fs = (look.font_size as f32).clamp(12.0, 22.0);
         // Use WEIGHT_NORMAL (400) in BOTH DirectWrite and Win32 GDI EDIT so fonts match 100% identically!
-        let fmt_text = d2d.text_format(15.0, WEIGHT_NORMAL, false, false, true)?;
-        let fmt_text_single = d2d.text_format(15.0, WEIGHT_NORMAL, false, true, false)?;
+        let fmt_text = d2d.text_format(fs, WEIGHT_NORMAL, false, false, true)?;
+        let fmt_text_single = d2d.text_format(fs, WEIGHT_NORMAL, false, true, false)?;
         let fmt_badge = d2d.text_format(10.5, WEIGHT_SEMIBOLD, true, true, false)?;
         let fmt_status = d2d.text_format(11.0, WEIGHT_SEMIBOLD, false, true, false)?;
 
@@ -636,7 +673,8 @@ impl OverlayWindow {
                 return Err("Не удалось создать окно оверлея".to_string());
             }
 
-            SetLayeredWindowAttributes(hwnd, 0, 246, LWA_ALPHA);
+            let alpha = ((look.opacity.clamp(50, 100) as u16) * 255 / 100) as u8;
+            SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
 
             let corner_pref = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
@@ -664,7 +702,7 @@ impl OverlayWindow {
             let scale = dpi_scale(hwnd);
             let font_name = to_wide("Segoe UI");
             let edit_font = CreateFontW(
-                -(15.0 * scale).round() as i32,
+                -(fs * scale).round() as i32,
                 0,
                 0,
                 0,
@@ -680,7 +718,8 @@ impl OverlayWindow {
                 font_name.as_ptr(),
             );
             let pal = ThemePalette::resolve(theme_mode, accent);
-            let edit_bg_brush = CreateSolidBrush(rgb(pal.bg_rgb.0, pal.bg_rgb.1, pal.bg_rgb.2));
+            let (bg_rgb_eff, text_rgb_eff) = resolve_overlay_bg_text(&pal, accent, &look);
+            let edit_bg_brush = CreateSolidBrush(rgb(bg_rgb_eff.0, bg_rgb_eff.1, bg_rgb_eff.2));
 
             let mut orig_edit_proc: WNDPROC = None;
             if !edit_hwnd.is_null() {
@@ -702,6 +741,9 @@ impl OverlayWindow {
                 st.theme_mode = theme_mode;
                 st.accent = accent;
                 st.palette = pal;
+                st.look = look;
+                st.bg_rgb_eff = bg_rgb_eff;
+                st.text_rgb_eff = text_rgb_eff;
                 st.show_copy_btn = show_copy_btn;
                 st.orig_edit_proc = orig_edit_proc;
                 st.geom = geom;
@@ -732,17 +774,31 @@ impl OverlayWindow {
         lang: UiLanguage,
         theme_mode: ThemeMode,
         accent: AccentColor,
+        look: OverlayAppearance,
         show_copy_btn: bool,
     ) {
         let pal = ThemePalette::resolve(theme_mode, accent);
-        let new_brush = unsafe { CreateSolidBrush(rgb(pal.bg_rgb.0, pal.bg_rgb.1, pal.bg_rgb.2)) };
+        let (bg_rgb_eff, text_rgb_eff) = resolve_overlay_bg_text(&pal, accent, &look);
+        let new_brush = unsafe { CreateSolidBrush(rgb(bg_rgb_eff.0, bg_rgb_eff.1, bg_rgb_eff.2)) };
+        let alpha = ((look.opacity.clamp(50, 100) as u16) * 255 / 100) as u8;
+        let scale = dpi_scale(self.hwnd);
+        let fs = (look.font_size as f32).clamp(12.0, 22.0);
+        let mut corners_changed = false;
+        let mut pending_font_update: Option<(isize, isize, isize)> = None;
+
         STATE.with(|s| {
             let mut st = s.borrow_mut();
+            let font_changed = st.look.font_size != look.font_size;
+            corners_changed = st.look.corners != look.corners;
             st.ui_lang = lang;
             st.theme_mode = theme_mode;
             st.accent = accent;
             st.palette = pal;
+            st.look = look;
+            st.bg_rgb_eff = bg_rgb_eff;
+            st.text_rgb_eff = text_rgb_eff;
             st.show_copy_btn = show_copy_btn;
+
             let old = st.edit_bg_brush;
             st.edit_bg_brush = new_brush as isize;
             if old != 0 {
@@ -750,8 +806,59 @@ impl OverlayWindow {
                     windows_sys::Win32::Graphics::Gdi::DeleteObject(old as _);
                 }
             }
+
+            if font_changed {
+                if let Some(gfx) = st.gfx.as_mut() {
+                    if let Ok(ft) = gfx.d2d.text_format(fs, WEIGHT_NORMAL, false, false, true) {
+                        gfx.fmt_text = ft;
+                    }
+                    if let Ok(fts) = gfx.d2d.text_format(fs, WEIGHT_NORMAL, false, true, false) {
+                        gfx.fmt_text_single = fts;
+                    }
+                }
+                let font_name = to_wide("Segoe UI");
+                let new_font = unsafe {
+                    CreateFontW(
+                        -(fs * scale).round() as i32,
+                        0,
+                        0,
+                        0,
+                        FW_NORMAL as i32,
+                        0,
+                        0,
+                        0,
+                        DEFAULT_CHARSET as u32,
+                        OUT_DEFAULT_PRECIS as u32,
+                        CLIP_DEFAULT_PRECIS as u32,
+                        CLEARTYPE_QUALITY as u32,
+                        (DEFAULT_PITCH | FF_SWISS) as u32,
+                        font_name.as_ptr(),
+                    )
+                };
+                let old_f = st.edit_font;
+                st.edit_font = new_font as isize;
+                pending_font_update = Some((st.edit_hwnd, new_font as isize, old_f));
+            }
+            if corners_changed {
+                st.rgn_w = 0;
+                st.rgn_h = 0;
+            }
         });
         unsafe {
+            if let Some((edit_hwnd, new_font, old_f)) = pending_font_update {
+                if edit_hwnd != 0 {
+                    SendMessageW(edit_hwnd as HWND, WM_SETFONT, new_font as WPARAM, 1);
+                }
+                if old_f != 0 {
+                    windows_sys::Win32::Graphics::Gdi::DeleteObject(old_f as _);
+                }
+            }
+            SetLayeredWindowAttributes(self.hwnd, 0, alpha, LWA_ALPHA);
+            if corners_changed {
+                let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                GetClientRect(self.hwnd, &mut rc);
+                ensure_round_rgn(self.hwnd, rc.right - rc.left, rc.bottom - rc.top);
+            }
             InvalidateRect(self.hwnd, ptr::null(), 0);
         }
     }
@@ -1527,13 +1634,13 @@ unsafe extern "system" fn overlay_wnd_proc(
         }
         WM_CTLCOLOREDIT => {
             let hdc = wparam as windows_sys::Win32::Graphics::Gdi::HDC;
-            let (brush, pal) = STATE.with(|s| {
+            let (brush, bg_rgb, text_rgb) = STATE.with(|s| {
                 let st = s.borrow();
-                (st.edit_bg_brush, st.palette)
+                (st.edit_bg_brush, st.bg_rgb_eff, st.text_rgb_eff)
             });
             unsafe {
-                SetTextColor(hdc, rgb(pal.text_rgb.0, pal.text_rgb.1, pal.text_rgb.2));
-                SetBkColor(hdc, rgb(pal.bg_rgb.0, pal.bg_rgb.1, pal.bg_rgb.2));
+                SetTextColor(hdc, rgb(text_rgb.0, text_rgb.1, text_rgb.2));
+                SetBkColor(hdc, rgb(bg_rgb.0, bg_rgb.1, bg_rgb.2));
             }
             brush as LRESULT
         }
@@ -1604,6 +1711,9 @@ unsafe fn paint_overlay_d2d(hwnd: HWND) {
         let show_copy = st.show_copy_btn;
         let ui_lang = st.ui_lang;
         let pal = st.palette;
+        let look = st.look;
+        let bg_col = rgba(st.bg_rgb_eff.0, st.bg_rgb_eff.1, st.bg_rgb_eff.2, 1.0);
+        let text_main_col = rgba(st.text_rgb_eff.0, st.text_rgb_eff.1, st.text_rgb_eff.2, 1.0);
         let t = i18n::tr(ui_lang);
 
         let Some(gfx) = st.gfx.as_mut() else {
@@ -1630,18 +1740,29 @@ unsafe fn paint_overlay_d2d(hwnd: HWND) {
             }
             rt.SetDpi(96.0 * scale, 96.0 * scale);
             rt.BeginDraw();
-            rt.Clear(Some(&pal.bg));
+            rt.Clear(Some(&bg_col));
 
             let layout = compute_layout(w, h, lang_badge.len(), style, show_copy);
 
-            let border_col = if paused { pal.accent } else { pal.border };
-            stroke_round_rect(
-                rt,
-                rect_f(0.5, 0.5, w - 0.5, h - 0.5),
-                CORNER_RADIUS * 0.5,
-                1.0,
-                border_col,
-            );
+            let corner_r = look.corners.radius_dip();
+            let border_opt = if paused {
+                Some((pal.accent, 1.2))
+            } else {
+                match look.border {
+                    OverlayBorderStyle::Subtle => Some((pal.border, 1.0)),
+                    OverlayBorderStyle::Accent => Some((pal.accent, 1.25)),
+                    OverlayBorderStyle::None => None,
+                }
+            };
+            if let Some((border_col, border_w)) = border_opt {
+                stroke_round_rect(
+                    rt,
+                    rect_f(0.5, 0.5, w - 0.5, h - 0.5),
+                    corner_r,
+                    border_w,
+                    border_col,
+                );
+            }
 
             if let Some(div_y) = layout.divider_y {
                 if let Some(b) = brush(rt, pal.divider) {
@@ -1657,23 +1778,42 @@ unsafe fn paint_overlay_d2d(hwnd: HWND) {
                 0.0
             };
             let boost = if paused { 0.0 } else { (rms * 14.0).clamp(0.0, 3.0) };
-            let glow_r = 5.5 + boost + pulse * 1.8;
 
-            if let Some(gb) = brush(rt, glow_col) {
-                let e = D2D1_ELLIPSE {
-                    point: pt_f(layout.dot_cx, layout.dot_cy),
-                    radiusX: glow_r,
-                    radiusY: glow_r,
-                };
-                rt.FillEllipse(&e, &gb);
-            }
-            if let Some(db) = brush(rt, dot_col) {
-                let e = D2D1_ELLIPSE {
-                    point: pt_f(layout.dot_cx, layout.dot_cy),
-                    radiusX: 3.4,
-                    radiusY: 3.4,
-                };
-                rt.FillEllipse(&e, &db);
+            match look.indicator {
+                OverlayIndicator::Dot => {
+                    let glow_r = 5.5 + boost + pulse * 1.8;
+                    if let Some(gb) = brush(rt, glow_col) {
+                        let e = D2D1_ELLIPSE {
+                            point: pt_f(layout.dot_cx, layout.dot_cy),
+                            radiusX: glow_r,
+                            radiusY: glow_r,
+                        };
+                        rt.FillEllipse(&e, &gb);
+                    }
+                    if let Some(db) = brush(rt, dot_col) {
+                        let e = D2D1_ELLIPSE {
+                            point: pt_f(layout.dot_cx, layout.dot_cy),
+                            radiusX: 3.4,
+                            radiusY: 3.4,
+                        };
+                        rt.FillEllipse(&e, &db);
+                    }
+                }
+                OverlayIndicator::Wave => {
+                    let base_x = layout.dot_cx - 5.5;
+                    let amp = if paused { 0.15 } else { (0.25 + rms * 4.5 + pulse * 0.25).clamp(0.2, 1.0) };
+                    for i in 0..4 {
+                        let phase = (tick as f32 * 0.35 + (i as f32) * 1.35).sin() * 0.5 + 0.5;
+                        let bh = (3.5 + amp * (4.0 + phase * 6.5)).clamp(3.0, 14.0);
+                        let bx = base_x + (i as f32) * 3.4;
+                        fill_round_rect(
+                            rt,
+                            rect_f(bx, layout.dot_cy - bh * 0.5, bx + 2.1, layout.dot_cy + bh * 0.5),
+                            1.0,
+                            dot_col,
+                        );
+                    }
+                }
             }
 
             if let Some(src) = layout.status_rc {
@@ -1741,7 +1881,7 @@ unsafe fn paint_overlay_d2d(hwnd: HWND) {
                     let text_col = if !partial.trim().is_empty() {
                         pal.text_secondary
                     } else {
-                        pal.text
+                        text_main_col
                     };
 
                     let has_newline = shown.contains('\n');

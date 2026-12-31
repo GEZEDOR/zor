@@ -171,6 +171,91 @@ pub enum OverlayStyle {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OverlayBgMode {
+    Theme,
+    AccentTint,
+    Custom { r: u8, g: u8, b: u8 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OverlayBorderStyle {
+    Subtle,
+    Accent,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OverlayIndicator {
+    Dot,
+    Wave,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OverlayCorners {
+    Sharp,
+    Medium,
+    Pill,
+}
+
+impl OverlayCorners {
+    pub fn radius_dip(self) -> f32 {
+        match self {
+            OverlayCorners::Sharp => 6.0,
+            OverlayCorners::Medium => 14.0,
+            OverlayCorners::Pill => 24.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayAppearance {
+    #[serde(default = "default_overlay_bg")]
+    pub bg: OverlayBgMode,
+    #[serde(default = "default_overlay_opacity")]
+    pub opacity: u8,
+    #[serde(default = "default_overlay_border")]
+    pub border: OverlayBorderStyle,
+    #[serde(default = "default_overlay_font_size")]
+    pub font_size: u8,
+    #[serde(default = "default_overlay_corners")]
+    pub corners: OverlayCorners,
+    #[serde(default = "default_overlay_indicator")]
+    pub indicator: OverlayIndicator,
+}
+
+fn default_overlay_bg() -> OverlayBgMode {
+    OverlayBgMode::Theme
+}
+fn default_overlay_opacity() -> u8 {
+    96
+}
+fn default_overlay_border() -> OverlayBorderStyle {
+    OverlayBorderStyle::Subtle
+}
+fn default_overlay_font_size() -> u8 {
+    15
+}
+fn default_overlay_corners() -> OverlayCorners {
+    OverlayCorners::Medium
+}
+fn default_overlay_indicator() -> OverlayIndicator {
+    OverlayIndicator::Dot
+}
+
+impl Default for OverlayAppearance {
+    fn default() -> Self {
+        Self {
+            bg: default_overlay_bg(),
+            opacity: default_overlay_opacity(),
+            border: default_overlay_border(),
+            font_size: default_overlay_font_size(),
+            corners: default_overlay_corners(),
+            indicator: default_overlay_indicator(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverlayGeometry {
     pub width: Option<i32>,
     pub height: Option<i32>,
@@ -241,6 +326,8 @@ pub struct AppConfig {
     pub app_targets: Vec<AppTargetBinding>,
     #[serde(default)]
     pub overlay_geom: OverlayGeometry,
+    #[serde(default)]
+    pub overlay_look: OverlayAppearance,
 }
 
 fn default_voice_send_words() -> String {
@@ -297,6 +384,7 @@ impl Default for AppConfig {
             voice_send_enter: true,
             app_targets: Vec::new(),
             overlay_geom: OverlayGeometry::default(),
+            overlay_look: OverlayAppearance::default(),
         }
     }
 }
