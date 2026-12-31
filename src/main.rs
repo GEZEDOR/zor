@@ -47,10 +47,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyIcon, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow,
     GetMessageW, HHOOK, HICON, KBDLLHOOKSTRUCT, KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-    MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer,
-    SetWindowsHookExW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_DESTROY, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONUP, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSEXW,
+    MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow,
+    SetTimer, SetWindowsHookExW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_DESTROY, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONUP, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
 };
 
 const WM_TRAY: u32 = WM_USER + 1;
@@ -115,6 +116,7 @@ struct HookShared {
     main_hwnd: isize,
     overlay_hwnd: isize,
     hotkey: CustomHotkey,
+    secondary_hotkey: Option<CustomHotkey>,
     target_hotkeys: Vec<CustomHotkey>,
     combo_active: bool,
     active_combo_hotkey: Option<CustomHotkey>,
@@ -131,6 +133,7 @@ static HOOK_SHARED: Mutex<HookShared> = Mutex::new(HookShared {
     main_hwnd: 0,
     overlay_hwnd: 0,
     hotkey: CustomHotkey::CTRL_SPACE,
+    secondary_hotkey: None,
     target_hotkeys: Vec::new(),
     combo_active: false,
     active_combo_hotkey: None,
@@ -205,10 +208,12 @@ unsafe extern "system" fn keyboard_hook_proc(
 ) -> LRESULT {
     if code >= 0 {
         let kb = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-        if (kb.flags & 0x10) != 0 {
+        let vk = kb.vkCode as u16;
+        if kb.dwExtraInfo == paste::ZOR_INJECT_TAG
+            || ((kb.flags & 0x10) != 0 && !matches!(vk, 0xA6..=0xB7 | 0x7C..=0x87))
+        {
             return unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) };
         }
-        let vk = kb.vkCode as u16;
         let msg = wparam as u32;
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
@@ -270,7 +275,12 @@ unsafe extern "system" fn keyboard_hook_proc(
                 let mut matched: Option<(CustomHotkey, usize)> = None;
                 if is_hotkey_trigger(shared.hotkey, vk) {
                     matched = Some((shared.hotkey, 0));
-                } else {
+                } else if let Some(shk) = shared.secondary_hotkey {
+                    if is_hotkey_trigger(shk, vk) {
+                        matched = Some((shk, 0));
+                    }
+                }
+                if matched.is_none() {
                     for (idx, &thk) in shared.target_hotkeys.iter().enumerate() {
                         if is_hotkey_trigger(thk, vk) {
                             matched = Some((thk, idx + 1));
@@ -309,6 +319,105 @@ unsafe extern "system" fn keyboard_hook_proc(
 
         if swallow {
             return 1;
+        }
+    }
+
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
+}
+
+unsafe extern "system" fn mouse_hook_proc(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if code >= 0 {
+        let msg = wparam as u32;
+        if matches!(
+            msg,
+            WM_MBUTTONDOWN | WM_MBUTTONUP | WM_XBUTTONDOWN | WM_XBUTTONUP
+        ) {
+            let ms = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
+            let (vk, is_down, is_up) = match msg {
+                WM_MBUTTONDOWN => (0x04u16, true, false),
+                WM_MBUTTONUP => (0x04u16, false, true),
+                WM_XBUTTONDOWN | WM_XBUTTONUP => {
+                    let xbtn = ((ms.mouseData >> 16) & 0xFFFF) as u16;
+                    let v = match xbtn {
+                        1 => 0x05u16,
+                        2 => 0x06u16,
+                        _ => 0u16,
+                    };
+                    (v, msg == WM_XBUTTONDOWN, msg == WM_XBUTTONUP)
+                }
+                _ => (0u16, false, false),
+            };
+
+            if vk != 0 {
+                let mut swallow = false;
+                let mut post_msg: Option<(isize, u32, usize)> = None;
+
+                if let Ok(mut shared) = HOOK_SHARED.try_lock() {
+                    if shared.recording_hotkey {
+                        if is_down {
+                            let hk = CustomHotkey {
+                                ctrl: ctrl_held(),
+                                alt: alt_held(),
+                                shift: shift_held(),
+                                vk,
+                            };
+                            shared.recording_hotkey = false;
+                            shared.captured_hotkey = Some(hk);
+                            post_msg = Some((shared.main_hwnd, WM_HOTKEY_RECORDED, 0));
+                            swallow = true;
+                        }
+                    } else if is_down {
+                        let mut matched: Option<(CustomHotkey, usize)> = None;
+                        if is_hotkey_trigger(shared.hotkey, vk) {
+                            matched = Some((shared.hotkey, 0));
+                        } else if let Some(shk) = shared.secondary_hotkey {
+                            if is_hotkey_trigger(shk, vk) {
+                                matched = Some((shk, 0));
+                            }
+                        }
+                        if matched.is_none() {
+                            for (idx, &thk) in shared.target_hotkeys.iter().enumerate() {
+                                if is_hotkey_trigger(thk, vk) {
+                                    matched = Some((thk, idx + 1));
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some((hk, wp)) = matched {
+                            if !shared.combo_active {
+                                shared.combo_active = true;
+                                shared.active_combo_hotkey = Some(hk);
+                                post_msg = Some((shared.main_hwnd, WM_HOTKEY_DOWN, wp));
+                            }
+                            swallow = true;
+                        }
+                    } else if is_up && shared.combo_active {
+                        let active_hk = shared.active_combo_hotkey.unwrap_or(shared.hotkey);
+                        if is_hotkey_part(active_hk, vk) {
+                            shared.combo_active = false;
+                            shared.active_combo_hotkey = None;
+                            post_msg = Some((shared.main_hwnd, WM_HOTKEY_UP, 0));
+                            swallow = true;
+                        }
+                    }
+                }
+
+                if let Some((hwnd_val, m, wp)) = post_msg {
+                    if hwnd_val != 0 {
+                        unsafe {
+                            PostMessageW(hwnd_val as HWND, m, wp, 0);
+                        }
+                    }
+                }
+
+                if swallow {
+                    return 1;
+                }
+            }
         }
     }
 
@@ -504,6 +613,7 @@ fn sync_hook_flags(is_recording: bool, is_paused: bool) {
 fn sync_hook_config(cfg: &AppConfig) {
     if let Ok(mut shared) = HOOK_SHARED.lock() {
         shared.hotkey = cfg.custom_hotkey;
+        shared.secondary_hotkey = cfg.secondary_hotkey;
         shared.target_hotkeys = cfg.app_targets.iter().map(|t| t.hotkey).collect();
         shared.ctrl_c_copies = cfg.ctrl_c_copies;
         shared.combo_active = false;
@@ -849,6 +959,8 @@ unsafe extern "system" fn main_wnd_proc(
                             if let Some(t) = app.config.app_targets.get_mut(idx) {
                                 t.hotkey = hk;
                             }
+                        } else if app.settings.is_recording_secondary() {
+                            app.config.secondary_hotkey = Some(hk);
                         } else {
                             app.config.custom_hotkey = hk;
                         }
@@ -1382,6 +1494,7 @@ fn main() {
         shared.main_hwnd = main_hwnd as isize;
         shared.overlay_hwnd = overlay.hwnd as isize;
         shared.hotkey = config.custom_hotkey;
+        shared.secondary_hotkey = config.secondary_hotkey;
         shared.target_hotkeys = config.app_targets.iter().map(|t| t.hotkey).collect();
         shared.combo_active = false;
         shared.active_combo_hotkey = None;
@@ -1444,6 +1557,9 @@ fn main() {
     let hook: HHOOK = unsafe {
         SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), ptr::null_mut(), 0)
     };
+    let mouse_hook: HHOOK = unsafe {
+        SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), ptr::null_mut(), 0)
+    };
 
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     unsafe {
@@ -1453,6 +1569,9 @@ fn main() {
         }
         if !hook.is_null() {
             UnhookWindowsHookEx(hook);
+        }
+        if !mouse_hook.is_null() {
+            UnhookWindowsHookEx(mouse_hook);
         }
         APP.with(|cell| {
             if let Some(mut app) = cell.borrow_mut().take() {

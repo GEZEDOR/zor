@@ -113,6 +113,8 @@ enum HitAction {
     Punct(PunctuationMode),
     Paste(PasteMethod),
     RecordHotkey,
+    RecordSecondaryHotkey,
+    ClearSecondaryHotkey,
     ToggleAutoCap,
     ToggleConfirm,
     ToggleCopyBtn,
@@ -174,6 +176,7 @@ struct SettingsState {
     config: AppConfig,
     history: HistoryStore,
     recording_hotkey: bool,
+    recording_secondary: bool,
     recording_target_idx: Option<usize>,
     editing_keywords: bool,
     editing_search: bool,
@@ -213,6 +216,7 @@ impl Default for SettingsState {
             config: AppConfig::default(),
             history: HistoryStore::default(),
             recording_hotkey: false,
+            recording_secondary: false,
             recording_target_idx: None,
             editing_keywords: false,
             editing_search: false,
@@ -487,6 +491,7 @@ impl SettingsWindow {
             st.history = history.clone();
             st.visible = true;
             st.recording_hotkey = false;
+            st.recording_secondary = false;
             st.recording_target_idx = None;
             st.palette_open = false;
             st.picking_window = false;
@@ -531,6 +536,7 @@ impl SettingsWindow {
             let mut st = s.borrow_mut();
             st.recording_hotkey = recording;
             if !recording {
+                st.recording_secondary = false;
                 st.recording_target_idx = None;
             }
             st.visible
@@ -592,6 +598,10 @@ impl SettingsWindow {
         SSTATE.with(|s| s.borrow().recording_target_idx)
     }
 
+    pub fn is_recording_secondary(&self) -> bool {
+        SSTATE.with(|s| s.borrow().recording_secondary)
+    }
+
     pub fn sync_data(&self, config: &AppConfig, history: &HistoryStore) {
         let pal = ThemePalette::resolve(config.theme, config.accent);
         apply_titlebar_theme(self.hwnd, pal.is_dark);
@@ -603,6 +613,7 @@ impl SettingsWindow {
             st.history = history.clone();
             st.palette = pal;
             st.recording_hotkey = false;
+            st.recording_secondary = false;
             st.recording_target_idx = None;
             st.visible
         });
@@ -735,6 +746,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 let mut st = s.borrow_mut();
                 st.visible = false;
                 st.recording_hotkey = false;
+                st.recording_secondary = false;
                 st.editing_keywords = false;
                 st.editing_search = false;
                 st.palette_open = false;
@@ -949,6 +961,7 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.tab = t;
                             st.scroll_y = 0.0;
                             st.recording_hotkey = false;
+                            st.recording_secondary = false;
                             st.recording_target_idx = None;
                             st.editing_keywords = false;
                             st.editing_search = false;
@@ -1035,8 +1048,21 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                         HitAction::RecordHotkey => {
                             st.recording_hotkey = true;
+                            st.recording_secondary = false;
                             st.recording_target_idx = None;
                             notify_msg = Some(WM_SETTINGS_RECORD_HOTKEY);
+                        }
+                        HitAction::RecordSecondaryHotkey => {
+                            st.recording_hotkey = true;
+                            st.recording_secondary = true;
+                            st.recording_target_idx = None;
+                            notify_msg = Some(WM_SETTINGS_RECORD_HOTKEY);
+                        }
+                        HitAction::ClearSecondaryHotkey => {
+                            st.config.secondary_hotkey = None;
+                            st.recording_hotkey = false;
+                            st.recording_secondary = false;
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
                         }
                         HitAction::ToggleAutoCap => {
                             st.config.auto_capitalize = !st.config.auto_capitalize;
@@ -1142,6 +1168,7 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                         HitAction::RecordTargetHotkey(idx) => {
                             st.recording_hotkey = true;
+                            st.recording_secondary = false;
                             st.recording_target_idx = Some(idx);
                             notify_msg = Some(WM_SETTINGS_RECORD_HOTKEY);
                         }
@@ -1425,6 +1452,7 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
         let cfg = st.config.clone();
         let hover = st.hover.clone();
         let rec_hk = st.recording_hotkey;
+        let rec_secondary = st.recording_secondary;
         let rec_target_idx = st.recording_target_idx;
         let editing_kw = st.editing_keywords;
         let editing_srch = st.editing_search;
@@ -1752,7 +1780,7 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
 
                     // ShareX-style Hotkeys & Shortcuts Card
                     let mut rows: Vec<(String, String, bool, Option<HitAction>)> = Vec::new();
-                    let main_hk_lbl = if rec_hk && rec_target_idx.is_none() {
+                    let main_hk_lbl = if rec_hk && !rec_secondary && rec_target_idx.is_none() {
                         tr.hotkey_press.to_string()
                     } else {
                         cfg.custom_hotkey.label()
@@ -1762,6 +1790,21 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         if cfg.ui_language == UiLanguage::Ru { "Запуск / остановка диктовки".into() } else { "Start / Stop voice dictation".into() },
                         true,
                         Some(HitAction::RecordHotkey),
+                    ));
+                    let sec_hk_lbl = if rec_hk && rec_secondary {
+                        tr.hotkey_press.to_string()
+                    } else if let Some(shk) = cfg.secondary_hotkey {
+                        shk.label()
+                    } else if cfg.ui_language == UiLanguage::Ru {
+                        "Не назначен".into()
+                    } else {
+                        "Not set".into()
+                    };
+                    rows.push((
+                        sec_hk_lbl,
+                        if cfg.ui_language == UiLanguage::Ru { "Доп. бинд (клавиатура или мышь)".into() } else { "Secondary bind (keyboard or mouse)".into() },
+                        cfg.secondary_hotkey.is_some(),
+                        Some(HitAction::RecordSecondaryHotkey),
                     ));
                     rows.push((
                         "Esc".into(),
@@ -1881,7 +1924,8 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
 
                         // Keycap pill
                         let key_rc = rect_f(cx0 + 44.0, ry + 6.0, cx0 + 224.0, ry + row_h - 6.0);
-                        let is_rec_row = (i == 0 && rec_hk && rec_target_idx.is_none())
+                        let is_rec_row = (i == 0 && rec_hk && !rec_secondary && rec_target_idx.is_none())
+                            || (i == 1 && rec_hk && rec_secondary)
                             || matches!(click_act, Some(HitAction::RecordTargetHotkey(ti)) if rec_hk && rec_target_idx == Some(ti));
                         fill_round_rect(
                             rt,
@@ -1905,16 +1949,46 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         );
 
                         // Description
+                        let desc_right = if i == 1 && cfg.secondary_hotkey.is_some() {
+                            cx1 - 44.0
+                        } else {
+                            cx1 - 16.0
+                        };
                         draw_text(
                             rt,
                             &desc,
                             &gfx.fmt_small,
-                            rect_f(cx0 + 238.0, ry, cx1 - 16.0, ry + row_h),
+                            rect_f(cx0 + 238.0, ry, desc_right, ry + row_h),
                             if active { pal.text_secondary } else { pal.text_muted },
                         );
 
+                        if i == 1 && cfg.secondary_hotkey.is_some() {
+                            let clr_rc = rect_f(cx1 - 38.0, ry + 7.0, cx1 - 14.0, ry + row_h - 7.0);
+                            if hover == HitAction::ClearSecondaryHotkey {
+                                fill_round_rect(rt, clr_rc, 6.0, rgba(239, 68, 68, 0.16));
+                            }
+                            draw_icon_close(
+                                rt,
+                                stroke,
+                                (clr_rc.left + clr_rc.right) * 0.5,
+                                (clr_rc.top + clr_rc.bottom) * 0.5,
+                                4.5,
+                                if hover == HitAction::ClearSecondaryHotkey {
+                                    rgba(239, 68, 68, 1.0)
+                                } else {
+                                    pal.text_muted
+                                },
+                            );
+                            hitboxes.push(HitBox { rc: clr_rc, action: HitAction::ClearSecondaryHotkey });
+                        }
+
                         if let Some(act) = click_act {
-                            hitboxes.push(HitBox { rc: row_rc, action: act });
+                            let hit_rc = if i == 1 && cfg.secondary_hotkey.is_some() {
+                                rect_f(row_rc.left, row_rc.top, cx1 - 42.0, row_rc.bottom)
+                            } else {
+                                row_rc
+                            };
+                            hitboxes.push(HitBox { rc: hit_rc, action: act });
                         }
                         ry += row_h;
                     }
@@ -1990,13 +2064,68 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     let c6 = rect_f(cx0, y, cx1, y + card_h);
                     draw_setting_card_shell(rt, c6, tr.title_hotkey, tr.desc_hotkey, 180.0, hover == HitAction::RecordHotkey, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
                     let hk_rc = rect_f(cx1 - 166.0, y + 13.0, cx1 - 12.0, y + 41.0);
-                    let hk_lbl = if rec_hk && rec_target_idx.is_none() {
+                    let hk_lbl = if rec_hk && !rec_secondary && rec_target_idx.is_none() {
                         tr.hotkey_press.to_string()
                     } else {
                         cfg.custom_hotkey.label()
                     };
-                    draw_pill_choice(rt, hk_rc, &hk_lbl, &gfx.fmt_btn, rec_hk && rec_target_idx.is_none(), hover == HitAction::RecordHotkey, &pal);
+                    draw_pill_choice(rt, hk_rc, &hk_lbl, &gfx.fmt_btn, rec_hk && !rec_secondary && rec_target_idx.is_none(), hover == HitAction::RecordHotkey, &pal);
                     hitboxes.push(HitBox { rc: c6, action: HitAction::RecordHotkey });
+                    y += card_h + gap;
+
+                    let c6b = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        c6b,
+                        if ru { "Доп. клавиша" } else { "Secondary hotkey" },
+                        if ru { "Второй бинд для диктовки (например, кнопка мыши)" } else { "Second trigger for dictation (e.g. a mouse button)" },
+                        if cfg.secondary_hotkey.is_some() { 214.0 } else { 180.0 },
+                        hover == HitAction::RecordSecondaryHotkey,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    let shk_right = if cfg.secondary_hotkey.is_some() { cx1 - 46.0 } else { cx1 - 12.0 };
+                    let shk_rc = rect_f(shk_right - 154.0, y + 13.0, shk_right, y + 41.0);
+                    let shk_lbl = if rec_hk && rec_secondary {
+                        tr.hotkey_press.to_string()
+                    } else if let Some(shk) = cfg.secondary_hotkey {
+                        shk.label()
+                    } else if ru {
+                        "Назначить".to_string()
+                    } else {
+                        "Not set".to_string()
+                    };
+                    draw_pill_choice(rt, shk_rc, &shk_lbl, &gfx.fmt_btn, rec_hk && rec_secondary, hover == HitAction::RecordSecondaryHotkey, &pal);
+                    if cfg.secondary_hotkey.is_some() {
+                        let clr_rc = rect_f(cx1 - 40.0, y + 13.0, cx1 - 12.0, y + 41.0);
+                        let clr_hov = hover == HitAction::ClearSecondaryHotkey;
+                        fill_round_rect(
+                            rt,
+                            clr_rc,
+                            8.0,
+                            if clr_hov { rgba(239, 68, 68, 0.16) } else { pal.bg },
+                        );
+                        stroke_round_rect(
+                            rt,
+                            clr_rc,
+                            8.0,
+                            1.0,
+                            if clr_hov { rgba(239, 68, 68, 0.7) } else { pal.border },
+                        );
+                        draw_icon_close(
+                            rt,
+                            stroke,
+                            (clr_rc.left + clr_rc.right) * 0.5,
+                            (clr_rc.top + clr_rc.bottom) * 0.5,
+                            4.5,
+                            if clr_hov { rgba(239, 68, 68, 1.0) } else { pal.text_muted },
+                        );
+                        hitboxes.push(HitBox { rc: clr_rc, action: HitAction::ClearSecondaryHotkey });
+                        hitboxes.push(HitBox { rc: rect_f(c6b.left, c6b.top, cx1 - 44.0, c6b.bottom), action: HitAction::RecordSecondaryHotkey });
+                    } else {
+                        hitboxes.push(HitBox { rc: c6b, action: HitAction::RecordSecondaryHotkey });
+                    }
                     y += card_h + gap;
 
                     let c2 = rect_f(cx0, y, cx1, y + card_h);
@@ -3021,6 +3150,16 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         "Скачать новую версию и перезапустить ZOR"
                     } else {
                         "Download the latest version and restart ZOR"
+                    }),
+                    HitAction::RecordSecondaryHotkey => Some(if cfg.ui_language == UiLanguage::Ru {
+                        "Второй бинд для диктовки, например кнопка мыши"
+                    } else {
+                        "Extra trigger for dictation, e.g. a mouse button"
+                    }),
+                    HitAction::ClearSecondaryHotkey => Some(if cfg.ui_language == UiLanguage::Ru {
+                        "Убрать доп. бинд"
+                    } else {
+                        "Clear secondary bind"
                     }),
                     _ => None,
                 };

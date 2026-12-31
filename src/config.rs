@@ -120,6 +120,9 @@ impl Default for CustomHotkey {
 
 pub fn vk_name(vk: u16) -> String {
     match vk {
+        0x04 => "Mouse Middle".to_string(),
+        0x05 => "Mouse 4".to_string(),
+        0x06 => "Mouse 5".to_string(),
         0x20 => "Space".to_string(),
         0x09 => "Tab".to_string(),
         0x14 => "CapsLock".to_string(),
@@ -136,6 +139,15 @@ pub fn vk_name(vk: u16) -> String {
         0xA5 => "Right Alt".to_string(),
         0xA0 => "Left Shift".to_string(),
         0xA1 => "Right Shift".to_string(),
+        0xA6 => "Browser Back".to_string(),
+        0xA7 => "Browser Forward".to_string(),
+        0xAD => "Volume Mute".to_string(),
+        0xAE => "Volume Down".to_string(),
+        0xAF => "Volume Up".to_string(),
+        0xB0 => "Media Next".to_string(),
+        0xB1 => "Media Prev".to_string(),
+        0xB2 => "Media Stop".to_string(),
+        0xB3 => "Media Play/Pause".to_string(),
         0xC0 => "~".to_string(),
         0x70..=0x87 => format!("F{}", vk - 0x6F),
         0x30..=0x39 => ((vk as u8) as char).to_string(),
@@ -300,6 +312,8 @@ pub struct AppConfig {
     pub language: LanguageMode,
     #[serde(default)]
     pub custom_hotkey: CustomHotkey,
+    #[serde(default)]
+    pub secondary_hotkey: Option<CustomHotkey>,
     #[serde(default = "default_paste_method")]
     pub paste_method: PasteMethod,
     #[serde(default = "default_punctuation")]
@@ -373,6 +387,7 @@ impl Default for AppConfig {
             mode: ActivationMode::Toggle,
             language: LanguageMode::Auto,
             custom_hotkey: CustomHotkey::CTRL_SPACE,
+            secondary_hotkey: None,
             paste_method: PasteMethod::Clipboard,
             punctuation: PunctuationMode::Auto,
             auto_capitalize: true,

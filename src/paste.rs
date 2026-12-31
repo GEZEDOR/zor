@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const CF_UNICODETEXT: u32 = 13;
+pub const ZOR_INJECT_TAG: usize = 0x5A4F_5201;
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -38,7 +39,7 @@ fn make_key_input(vk: u16, key_up: bool) -> INPUT {
                 wScan: 0,
                 dwFlags: if key_up { KEYEVENTF_KEYUP } else { 0 },
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: ZOR_INJECT_TAG,
             },
         },
     }
@@ -53,7 +54,7 @@ fn make_unicode_input(code_unit: u16, key_up: bool) -> INPUT {
                 wScan: code_unit,
                 dwFlags: KEYEVENTF_UNICODE | if key_up { KEYEVENTF_KEYUP } else { 0 },
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: ZOR_INJECT_TAG,
             },
         },
     }
