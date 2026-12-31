@@ -29,6 +29,7 @@ Press a hotkey anywhere, speak in English or Russian, and ZOR types your words d
 - **Voice send & window bindings**: Say a custom trigger word (e.g. `Send`, `Отправить`) to insert immediately, or bind dedicated hotkeys to send text straight to specific windows and return focus.
 - **Local history**: Searchable history with configurable limit (`50 / 100 / 250 / 500 / ∞`), starring to protect important entries, and one-click copy.
 - **Personalization**: System, Dark, and Light themes, Windows accent sync, custom overlay background, opacity, border style, font size, corner radius, dot/wave voice indicator, and full EN/RU interface.
+- **Autostart & auto-updates**: Optional Start with Windows toggle and built-in GitHub Releases updater that updates `zor.exe` in one click.
 
 ## Voice Punctuation Commands
 
@@ -83,13 +84,28 @@ MIT
 
 ---
 
-## ZOR
+<p align="center">
+  <img src="zor.svg" width="84" height="84" alt="ZOR logo" />
+</p>
 
-Быстрый и лёгкий офлайн голосовой ввод для Windows на Rust и Telegram TinyASR.
+<h1 align="center">ZOR</h1>
+
+<p align="center">
+  <b>Быстрый и лёгкий офлайн голосовой ввод для Windows на Rust и Telegram TinyASR.</b>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/%D0%BF%D0%BB%D0%B0%D1%82%D1%84%D0%BE%D1%80%D0%BC%D0%B0-Windows%2010%2F11-7C3AED?style=flat-square" alt="Windows" />
+  <img src="https://img.shields.io/badge/rust-1.85%2B-orange?style=flat-square" alt="Rust" />
+  <img src="https://img.shields.io/badge/%D0%BC%D0%BE%D0%B4%D0%B5%D0%BB%D1%8C-TinyASR%20(~38%20%D0%9C%D0%91)-6D28D9?style=flat-square" alt="TinyASR" />
+  <img src="https://img.shields.io/badge/%D0%BE%D1%84%D0%BB%D0%B0%D0%B9%D0%BD-100%25%20%D0%BB%D0%BE%D0%BA%D0%B0%D0%BB%D1%8C%D0%BD%D0%BE-10B981?style=flat-square" alt="Офлайн" />
+</p>
+
+---
 
 Нажми горячую клавишу в любом окне, скажи текст на русском или английском, и ZOR сразу вставит его туда, где стоит курсор. Без облака и телеметрии, исполняемый файл весит ~1.8 МБ.
 
-### Возможности
+## Возможности
 
 - **100% офлайн и быстро**: работает на Telegram TinyASR (модель ~38 МБ) с автоопределением языка RU/EN или фиксацией одного языка.
 - **Toggle или Push-to-Talk**: нажми один раз или удерживай клавишу во время речи. Поддерживает любые клавиши и комбинации.
@@ -99,8 +115,9 @@ MIT
 - **Голосовая отправка и привязка к окнам**: скажи кодовое слово (например, `Отправить`, `Send`) в конце фразы для мгновенной вставки, или назначь отдельные бинды для прямой отправки текста в конкретные окна с возвратом фокуса.
 - **Локальная история**: история с поиском, настраиваемым лимитом (`50 / 100 / 250 / 500 / ∞`), закреплением звёздочкой для защиты важных записей и копированием в один клик.
 - **Персонализация**: системная, тёмная и светлая темы, синхронизация акцента с Windows, свой цвет фона панели, прозрачность, стиль рамки, размер шрифта, скругление углов, индикатор голоса (точка или волна) и интерфейс на EN/RU.
+- **Автозапуск и обновления**: опциональный запуск вместе с Windows и встроенное обновление через GitHub Releases в один клик.
 
-### Голосовые команды пунктуации
+## Голосовые команды пунктуации
 
 Когда в **Пунктуации** выбран режим **Голосом**:
 
@@ -114,7 +131,7 @@ MIT
 | `;` | `точка с запятой` | `semicolon` |
 | `↵` | `новая строка`, `абзац` | `new line`, `paragraph` |
 
-### Стандартные клавиши
+## Стандартные клавиши
 
 - **`Ctrl + Space`**: запуск / остановка диктовки (настраивается).
 - **`Esc`**: отмена и скрытие панели.
@@ -123,11 +140,11 @@ MIT
 - **ЛКМ по иконке в трее**: открыть настройки.
 - **ПКМ по панели**: открыть настройки панели.
 
-### Скачать и запустить
+## Скачать и запустить
 
 Скачай свежий портативный архив из [Releases](https://github.com/GEZEDOR/zor/releases), распакуй папку `ZOR` и запусти `zor.exe` (модели TinyASR уже включены в архив). Переключить интерфейс на русский можно в **General -> Interface language**.
 
-### Сборка из исходников
+## Сборка из исходников
 
 1. Установи [Rust 1.85+](https://rustup.rs/) на Windows 10/11 (x64).
 2. Скачай файлы моделей TinyASR из [TelegramMessenger/TinyASR](https://github.com/TelegramMessenger/TinyASR) в папку `models/` рядом с `zor.exe`:
@@ -147,6 +164,6 @@ Copy-Item target\release\zor.exe zor.exe
 .\zor.exe
 ```
 
-### Лицензия
+## Лицензия
 
 MIT
