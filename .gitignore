@@ -1,0 +1,6 @@
+/target/
+*.exe
+config.json
+history.json
+models/
+zor.res
