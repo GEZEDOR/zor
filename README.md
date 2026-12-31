@@ -24,7 +24,7 @@ Press a hotkey anywhere, speak in Russian or English, and ZOR types your words d
 - **100% offline & fast**: Powered by Telegram's TinyASR (~38 MB model) with automatic RU/EN language detection or manual lock.
 - **Toggle or Push-to-Talk**: Tap once or hold your hotkey to speak. Supports any custom key or combo.
 - **Interactive overlay**: Appears on your active monitor, draggable and resizable, with Card and Compact styles. Click the text to pause and edit inline (`Ctrl+A`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Enter`).
-- **Clean text insertion**: Direct Unicode typing by default (never touches your clipboard), plus optional `Ctrl+V` mode hidden from Windows Clipboard History (`Win+V`).
+- **Fast text insertion**: Instant `Ctrl+V` paste by default (hidden from Windows Clipboard History `Win+V` and restores text clipboard), plus optional Direct Unicode typing that never touches the clipboard.
 - **Smart punctuation**: Automatic by model, spoken commands (see below), or off.
 - **Voice send & window bindings**: Say a custom trigger word (e.g. `отправить`, `send`) to insert immediately, or bind dedicated hotkeys to send text straight to specific windows and return focus.
 - **Local history**: Searchable history with configurable limit (`50 / 100 / 250 / 500 / ∞`), starring to protect important entries, and one-click copy.

@@ -2735,14 +2735,14 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         "No punctuation"
                     }),
                     HitAction::Paste(PasteMethod::DirectType) => Some(if cfg.ui_language == UiLanguage::Ru {
-                        "Прямой ввод без буфера обмена"
+                        "+ Вообще не трогает буфер обмена\n- Медленнее на длинном тексте, переносы могут нажимать Enter"
                     } else {
-                        "Direct typing, skips clipboard"
+                        "+ Never touches your clipboard\n- Slower on long text, line breaks may trigger Enter"
                     }),
                     HitAction::Paste(PasteMethod::Clipboard) => Some(if cfg.ui_language == UiLanguage::Ru {
-                        "Вставка через Ctrl+V (скрыто из Win+V)"
+                        "+ Мгновенно, корректные переносы строк, скрыто от Win+V\n- Перезатирает картинки и файлы в буфере"
                     } else {
-                        "Paste via Ctrl+V (hidden from Win+V)"
+                        "+ Instant paste with line breaks, hidden from Win+V\n- Overwrites images and files in clipboard"
                     }),
                     HitAction::RecordHotkey => Some(if cfg.ui_language == UiLanguage::Ru {
                         "Кликните и нажмите нужную клавишу"
@@ -2808,11 +2808,11 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                 };
                 if let Some(tip) = tooltip_msg {
                     if let Some(hb) = hitboxes.iter().find(|h| h.action == hover) {
-                        let max_tip_w = 340.0f32.min(w - SIDEBAR_W - 36.0);
+                        let max_tip_w = 370.0f32.min(w - SIDEBAR_W - 36.0);
                         let (mw, _) = gfx.d2d.measure_text(tip, &gfx.fmt_card_wrap, max_tip_w - 22.0, 120.0);
                         let tip_w = (mw.ceil() + 24.0).clamp(110.0, max_tip_w);
                         let (_, th) = gfx.d2d.measure_text(tip, &gfx.fmt_card_wrap, tip_w - 22.0, 120.0);
-                        let tip_h = (th.ceil() + 14.0).clamp(30.0, 68.0);
+                        let tip_h = (th.ceil() + 14.0).clamp(30.0, 84.0);
                         let min_tx = if hover == HitAction::VersionBadge { 12.0 } else { SIDEBAR_W + 18.0 };
                         let tx = ((hb.rc.left + hb.rc.right - tip_w) * 0.5).clamp(min_tx, w - tip_w - 18.0);
                         let prefer_above = matches!(hover, HitAction::HistoryLimit(_));

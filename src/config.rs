@@ -347,7 +347,7 @@ fn default_accent_color() -> AccentColor {
 }
 
 fn default_paste_method() -> PasteMethod {
-    PasteMethod::DirectType
+    PasteMethod::Clipboard
 }
 
 fn default_punctuation() -> PunctuationMode {
@@ -371,7 +371,7 @@ impl Default for AppConfig {
             mode: ActivationMode::Toggle,
             language: LanguageMode::Auto,
             custom_hotkey: CustomHotkey::CTRL_SPACE,
-            paste_method: PasteMethod::DirectType,
+            paste_method: PasteMethod::Clipboard,
             punctuation: PunctuationMode::Auto,
             auto_capitalize: true,
             confirm_before_paste: false,
