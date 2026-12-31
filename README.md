@@ -15,10 +15,6 @@
   <img src="https://img.shields.io/badge/offline-100%25%20local-10B981?style=flat-square" alt="Offline" />
 </p>
 
-<p align="center">
-  <a href="#zor-на-русском">Читать на русском</a>
-</p>
-
 ---
 
 Press a hotkey anywhere, speak in English or Russian, and ZOR types your words directly where your cursor is. No cloud, no telemetry, ~1.8 MB executable.
@@ -87,7 +83,7 @@ MIT
 
 ---
 
-## ZOR на русском
+## ZOR
 
 Быстрый и лёгкий офлайн голосовой ввод для Windows на Rust и Telegram TinyASR.
 
