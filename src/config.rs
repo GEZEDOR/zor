@@ -316,6 +316,8 @@ pub struct AppConfig {
     pub show_copy_btn: bool,
     #[serde(default = "default_true")]
     pub ctrl_c_copies: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     #[serde(default)]
     pub voice_send_enabled: bool,
     #[serde(default = "default_voice_send_words")]
@@ -379,6 +381,7 @@ impl Default for AppConfig {
             history_limit: default_history_limit(),
             show_copy_btn: true,
             ctrl_c_copies: true,
+            auto_check_updates: true,
             voice_send_enabled: false,
             voice_send_words: default_voice_send_words(),
             voice_send_enter: true,

@@ -117,6 +117,7 @@ enum HitAction {
     ToggleCopyBtn,
     ToggleCtrlC,
     ToggleAutostart,
+    ToggleAutoUpdates,
     TriggerUpdate,
     ToggleSaveHistory,
     HistoryLimit(usize),
@@ -1033,6 +1034,13 @@ unsafe extern "system" fn settings_wnd_proc(
                                 });
                             }
                         }
+                        HitAction::ToggleAutoUpdates => {
+                            st.config.auto_check_updates = !st.config.auto_check_updates;
+                            if !st.config.auto_check_updates {
+                                st.available_update = None;
+                            }
+                            notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
+                        }
                         HitAction::TriggerUpdate => {
                             if !st.updating && st.available_update.is_some() {
                                 st.updating = true;
@@ -1892,6 +1900,23 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     draw_text(rt, if autostart_on { tr.on_label } else { tr.off_label }, &gfx.fmt_small, rect_f(cx1 - 92.0, y + 17.0, cx1 - 54.0, y + 37.0), pal.text_muted);
                     draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 17.0, cx1 - 14.0, y + 37.0), autostart_on, &pal);
                     hitboxes.push(HitBox { rc: auto_rc, action: HitAction::ToggleAutostart });
+                    y += card_h + gap;
+
+                    let upd_cfg_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        upd_cfg_rc,
+                        if ru { "Автообновления" } else { "Auto-check updates" },
+                        if ru { "Проверять новые релизы на GitHub при запуске" } else { "Check GitHub Releases on startup and show Update button" },
+                        96.0,
+                        hover == HitAction::ToggleAutoUpdates,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    draw_text(rt, if cfg.auto_check_updates { tr.on_label } else { tr.off_label }, &gfx.fmt_small, rect_f(cx1 - 92.0, y + 17.0, cx1 - 54.0, y + 37.0), pal.text_muted);
+                    draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 17.0, cx1 - 14.0, y + 37.0), cfg.auto_check_updates, &pal);
+                    hitboxes.push(HitBox { rc: upd_cfg_rc, action: HitAction::ToggleAutoUpdates });
                     y += card_h + gap;
 
                     let c1 = rect_f(cx0, y, cx1, y + card_h);

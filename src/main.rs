@@ -313,6 +313,20 @@ unsafe extern "system" fn keyboard_hook_proc(
     unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
 }
 
+fn spawn_update_check(main_hwnd: HWND) {
+    let upd_hwnd = main_hwnd as isize;
+    thread::spawn(move || {
+        if let Some(info) = system::check_for_update() {
+            if let Ok(mut g) = PENDING_UPDATE.lock() {
+                *g = Some(info);
+            }
+            unsafe {
+                PostMessageW(upd_hwnd as HWND, WM_UPDATE_FOUND, 0, 0);
+            }
+        }
+    });
+}
+
 fn create_zor_icon(accent_rgb: (u8, u8, u8), size: usize) -> HICON {
     let w = size;
     let h = size;
@@ -741,8 +755,10 @@ unsafe extern "system" fn main_wnd_proc(
             if let Some(info) = found {
                 APP.with(|cell| {
                     if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.settings.set_update_available(Some(info.version.clone()));
-                        app.available_update = Some(info);
+                        if app.config.auto_check_updates {
+                            app.settings.set_update_available(Some(info.version.clone()));
+                            app.available_update = Some(info);
+                        }
                     }
                 });
             }
@@ -837,6 +853,7 @@ unsafe extern "system" fn main_wnd_proc(
                     let new_cfg = app.settings.take_config();
                     let geom_changed = new_cfg.overlay_geom != app.config.overlay_geom;
                     let lang_changed = new_cfg.language != app.config.language;
+                    let updates_changed = new_cfg.auto_check_updates != app.config.auto_check_updates;
                     let appearance_changed = new_cfg.ui_language != app.config.ui_language
                         || new_cfg.theme != app.config.theme
                         || new_cfg.accent != app.config.accent
@@ -846,6 +863,16 @@ unsafe extern "system" fn main_wnd_proc(
                     app.history.apply_limit(app.config.history_limit);
                     app.config.save();
                     sync_hook_config(&app.config);
+                    if updates_changed {
+                        if app.config.auto_check_updates {
+                            if app.available_update.is_none() {
+                                spawn_update_check(app.main_hwnd);
+                            }
+                        } else {
+                            app.available_update = None;
+                            app.settings.set_update_available(None);
+                        }
+                    }
                     if appearance_changed {
                         app.overlay.set_appearance(
                             app.config.ui_language,
@@ -1226,6 +1253,7 @@ fn main() {
         }
     };
 
+    let is_first_run = !AppConfig::path().exists();
     let config = AppConfig::load();
     let history = HistoryStore::load();
 
@@ -1348,17 +1376,23 @@ fn main() {
         });
     });
 
-    let upd_hwnd = main_hwnd as isize;
-    thread::spawn(move || {
-        if let Some(info) = system::check_for_update() {
-            if let Ok(mut g) = PENDING_UPDATE.lock() {
-                *g = Some(info);
+    if is_first_run {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow().as_ref() {
+                app.config.save();
+                app.settings.open(SettingsTab::Overview, &app.config, &app.history);
             }
-            unsafe {
-                PostMessageW(upd_hwnd as HWND, WM_UPDATE_FOUND, 0, 0);
-            }
-        }
+        });
+    }
+
+    let check_updates_on_start = APP.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(false, |app| app.config.auto_check_updates)
     });
+    if check_updates_on_start {
+        spawn_update_check(main_hwnd);
+    }
 
     let hook: HHOOK = unsafe {
         SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), ptr::null_mut(), 0)
