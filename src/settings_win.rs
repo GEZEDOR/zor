@@ -43,6 +43,7 @@ pub const WM_SETTINGS_CONFIG_CHANGED: u32 = WM_USER + 40;
 pub const WM_SETTINGS_HISTORY_COPY: u32 = WM_USER + 41;
 pub const WM_SETTINGS_HISTORY_CLEAR: u32 = WM_USER + 43;
 pub const WM_SETTINGS_RECORD_HOTKEY: u32 = WM_USER + 44;
+pub const WM_SETTINGS_START_UPDATE: u32 = WM_USER + 45;
 
 const WIN_W_DIP: f32 = 810.0;
 const WIN_H_DIP: f32 = 640.0;
@@ -115,6 +116,8 @@ enum HitAction {
     ToggleConfirm,
     ToggleCopyBtn,
     ToggleCtrlC,
+    ToggleAutostart,
+    TriggerUpdate,
     ToggleSaveHistory,
     HistoryLimit(usize),
     EditSearch,
@@ -191,6 +194,9 @@ struct SettingsState {
     popover_rect: Option<D2D_RECT_F>,
     toast_text: Option<String>,
     pending_history_text: String,
+    autostart_enabled: bool,
+    available_update: Option<String>,
+    updating: bool,
     gfx: Option<SettingsGfx>,
 }
 
@@ -226,6 +232,9 @@ impl Default for SettingsState {
             popover_rect: None,
             toast_text: None,
             pending_history_text: String::new(),
+            autostart_enabled: false,
+            available_update: None,
+            updating: false,
             gfx: None,
         }
     }
@@ -302,7 +311,8 @@ impl SettingsWindow {
         main_hwnd: HWND,
         config: AppConfig,
         history: HistoryStore,
-        icon: HICON,
+        icon_sm: HICON,
+        icon_big: HICON,
     ) -> Result<Self, String> {
         let d2d = D2dEngine::new()?;
         let fmt_brand = d2d.text_format(17.0, WEIGHT_SEMIBOLD, false, true, false)?;
@@ -328,12 +338,12 @@ impl SettingsWindow {
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: hinstance,
-                hIcon: icon,
+                hIcon: icon_big,
                 hCursor: arrow,
                 hbrBackground: ptr::null_mut(),
                 lpszMenuName: ptr::null(),
                 lpszClassName: class_name.as_ptr(),
-                hIconSm: icon,
+                hIconSm: icon_sm,
             };
             RegisterClassExW(&wc);
 
@@ -430,6 +440,7 @@ impl SettingsWindow {
                 st.keywords_hwnd = keywords_hwnd as isize;
                 st.search_font = search_font as isize;
                 st.palette = init_pal;
+                st.autostart_enabled = crate::system::is_autostart_enabled();
                 st.search_bg_brush = search_bg_brush as isize;
                 st.gfx = Some(SettingsGfx {
                     d2d,
@@ -453,10 +464,10 @@ impl SettingsWindow {
         }
     }
 
-    pub fn set_icon(&self, icon: HICON) {
+    pub fn set_icons(&self, icon_sm: HICON, icon_big: HICON) {
         unsafe {
-            SendMessageW(self.hwnd, WM_SETICON, 0, icon as isize);
-            SendMessageW(self.hwnd, WM_SETICON, 1, icon as isize);
+            SendMessageW(self.hwnd, WM_SETICON, 0, icon_sm as isize);
+            SendMessageW(self.hwnd, WM_SETICON, 1, icon_big as isize);
         }
     }
 
@@ -532,6 +543,32 @@ impl SettingsWindow {
         let vis = SSTATE.with(|s| s.borrow().visible);
         if vis {
             show_toast(self.hwnd, text);
+        }
+    }
+
+    pub fn set_update_available(&self, version: Option<String>) {
+        let vis = SSTATE.with(|s| {
+            let mut st = s.borrow_mut();
+            st.available_update = version;
+            st.visible
+        });
+        if vis {
+            unsafe {
+                InvalidateRect(self.hwnd, ptr::null(), 0);
+            }
+        }
+    }
+
+    pub fn set_updating(&self, updating: bool) {
+        let vis = SSTATE.with(|s| {
+            let mut st = s.borrow_mut();
+            st.updating = updating;
+            st.visible
+        });
+        if vis {
+            unsafe {
+                InvalidateRect(self.hwnd, ptr::null(), 0);
+            }
         }
     }
 
@@ -985,6 +1022,23 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.config.ctrl_c_copies = !st.config.ctrl_c_copies;
                             notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
                         }
+                        HitAction::ToggleAutostart => {
+                            let next = !st.autostart_enabled;
+                            if crate::system::set_autostart(next) {
+                                st.autostart_enabled = next;
+                                toast = Some(if ui_lang == UiLanguage::Ru {
+                                    if next { "Автозапуск включён" } else { "Автозапуск выключен" }
+                                } else {
+                                    if next { "Autostart enabled" } else { "Autostart disabled" }
+                                });
+                            }
+                        }
+                        HitAction::TriggerUpdate => {
+                            if !st.updating && st.available_update.is_some() {
+                                st.updating = true;
+                                notify_msg = Some(WM_SETTINGS_START_UPDATE);
+                            }
+                        }
                         HitAction::ToggleSaveHistory => {
                             st.config.save_history = !st.config.save_history;
                             notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
@@ -1339,6 +1393,9 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
         let scroll_y = st.scroll_y;
         let expanded_id = st.expanded_hist_id;
         let copied_id = st.copied_hist_id;
+        let autostart_on = st.autostart_enabled;
+        let avail_update = st.available_update.clone();
+        let is_updating = st.updating;
         let toast_text = st.toast_text.clone();
         let query = st.search_query.clone();
         let history_entries: Vec<(u64, String, String, String, bool)> = st
@@ -1405,11 +1462,11 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                 7.6,
                 rgba(255, 255, 255, 1.0),
             );
-            draw_text(rt, "ZOR", &gfx.fmt_brand, rect_f(52.0, 17.0, 122.0, 43.0), pal.text);
-            let ver_rc = rect_f(122.0, 20.0, 168.0, 41.0);
+            draw_text(rt, "ZOR", &gfx.fmt_brand, rect_f(52.0, 17.0, 118.0, 43.0), pal.text);
+            let ver_rc = rect_f(118.0, 20.0, 170.0, 41.0);
             draw_text(
                 rt,
-                "v0.3",
+                concat!("v", env!("CARGO_PKG_VERSION")),
                 &gfx.fmt_small,
                 ver_rc,
                 if hover == HitAction::VersionBadge { pal.accent } else { pal.text_muted },
@@ -1471,6 +1528,40 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     action: HitAction::Tab(t),
                 });
                 ny += 42.0;
+            }
+
+            // Bottom-left sidebar Update button (appears automatically when a newer GitHub Release exists!)
+            if let Some(ref upd_ver) = avail_update {
+                let upd_rc = rect_f(12.0, h - 50.0, SIDEBAR_W - 12.0, h - 14.0);
+                let upd_hov = hover == HitAction::TriggerUpdate;
+                fill_round_rect(
+                    rt,
+                    upd_rc,
+                    8.0,
+                    if is_updating {
+                        pal.surface_hover
+                    } else if upd_hov {
+                        pal.accent
+                    } else {
+                        pal.accent_soft
+                    },
+                );
+                stroke_round_rect(rt, upd_rc, 8.0, 1.0, pal.accent);
+                let upd_lbl = if is_updating {
+                    if cfg.ui_language == UiLanguage::Ru { "Обновление...".to_string() } else { "Updating...".to_string() }
+                } else if cfg.ui_language == UiLanguage::Ru {
+                    format!("Обновить {upd_ver}")
+                } else {
+                    format!("Update {upd_ver}")
+                };
+                draw_text(
+                    rt,
+                    &upd_lbl,
+                    &gfx.fmt_small_center,
+                    upd_rc,
+                    if upd_hov && !is_updating { rgba(255, 255, 255, 1.0) } else { pal.accent },
+                );
+                hitboxes.push(HitBox { rc: upd_rc, action: HitAction::TriggerUpdate });
             }
 
             let cx0 = SIDEBAR_W + 24.0;
@@ -1767,57 +1858,57 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     content_end_y = y + scroll_y + 12.0;
                 }
                 SettingsTab::General => {
-                    let card_h = 56.0;
-                    let gap = 10.0;
+                    let card_h = 54.0;
+                    let gap = 8.0;
+                    let ru = cfg.ui_language == UiLanguage::Ru;
+
+                    let draw_section = |y_pos: &mut f32, label: &str, top_pad: f32| {
+                        *y_pos += top_pad;
+                        draw_text(
+                            rt,
+                            label,
+                            &gfx.fmt_small,
+                            rect_f(cx0 + 2.0, *y_pos, cx1, *y_pos + 16.0),
+                            pal.text_muted,
+                        );
+                        *y_pos += 20.0;
+                    };
+
+                    // 1. APP (most essential: Autostart + UI Language)
+                    draw_section(&mut y, if ru { "ПРИЛОЖЕНИЕ" } else { "APP" }, 0.0);
+
+                    let auto_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(
+                        rt,
+                        auto_rc,
+                        if ru { "Автозапуск с Windows" } else { "Start with Windows" },
+                        if ru { "Автоматически запускать ZOR в трее при входе в систему" } else { "Launch ZOR automatically in the tray when you sign in" },
+                        96.0,
+                        hover == HitAction::ToggleAutostart,
+                        &gfx.fmt_card_title,
+                        &gfx.fmt_card_desc,
+                        &pal,
+                    );
+                    draw_text(rt, if autostart_on { tr.on_label } else { tr.off_label }, &gfx.fmt_small, rect_f(cx1 - 92.0, y + 17.0, cx1 - 54.0, y + 37.0), pal.text_muted);
+                    draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 17.0, cx1 - 14.0, y + 37.0), autostart_on, &pal);
+                    hitboxes.push(HitBox { rc: auto_rc, action: HitAction::ToggleAutostart });
+                    y += card_h + gap;
 
                     let c1 = rect_f(cx0, y, cx1, y + card_h);
                     draw_setting_card_shell(rt, c1, tr.title_ui_lang, tr.desc_ui_lang, 178.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
                     for (i, (ul, lbl)) in [(UiLanguage::Ru, "Русский"), (UiLanguage::En, "English")].iter().enumerate() {
-                        let brc = rect_f(cx1 - 166.0 + (i as f32) * 80.0, y + 14.0, cx1 - 92.0 + (i as f32) * 80.0, y + 42.0);
+                        let brc = rect_f(cx1 - 166.0 + (i as f32) * 80.0, y + 13.0, cx1 - 92.0 + (i as f32) * 80.0, y + 41.0);
                         draw_pill_choice(rt, brc, lbl, &gfx.fmt_btn, cfg.ui_language == *ul, hover == HitAction::UiLang(*ul), &pal);
                         hitboxes.push(HitBox { rc: brc, action: HitAction::UiLang(*ul) });
                     }
                     y += card_h + gap;
 
-                    let c2 = rect_f(cx0, y, cx1, y + card_h);
-                    draw_setting_card_shell(rt, c2, tr.title_mode, tr.desc_mode, 198.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    for (i, (m, lbl)) in [(ActivationMode::Toggle, tr.mode_toggle), (ActivationMode::PushToTalk, tr.mode_ptt)].iter().enumerate() {
-                        let brc = rect_f(cx1 - 186.0 + (i as f32) * 90.0, y + 14.0, cx1 - 102.0 + (i as f32) * 90.0, y + 42.0);
-                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_btn, cfg.mode == *m, hover == HitAction::Mode(*m), &pal);
-                        hitboxes.push(HitBox { rc: brc, action: HitAction::Mode(*m) });
-                    }
-                    y += card_h + gap;
-
-                    let c3 = rect_f(cx0, y, cx1, y + card_h);
-                    draw_setting_card_shell(rt, c3, tr.title_asr_lang, tr.desc_asr_lang, 190.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    for (i, (l, lbl)) in [(LanguageMode::Auto, tr.asr_auto), (LanguageMode::Ru, tr.asr_ru), (LanguageMode::En, tr.asr_en)].iter().enumerate() {
-                        let brc = rect_f(cx1 - 178.0 + (i as f32) * 57.0, y + 14.0, cx1 - 126.0 + (i as f32) * 57.0, y + 42.0);
-                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_btn, cfg.language == *l, hover == HitAction::Lang(*l), &pal);
-                        hitboxes.push(HitBox { rc: brc, action: HitAction::Lang(*l) });
-                    }
-                    y += card_h + gap;
-
-                    let c4 = rect_f(cx0, y, cx1, y + card_h);
-                    draw_setting_card_shell(rt, c4, tr.title_punct, tr.desc_punct, 214.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    for (i, (p, lbl)) in [(PunctuationMode::Auto, tr.punct_auto), (PunctuationMode::VoiceCommands, tr.punct_voice), (PunctuationMode::Off, tr.punct_off)].iter().enumerate() {
-                        let brc = rect_f(cx1 - 202.0 + (i as f32) * 65.0, y + 14.0, cx1 - 142.0 + (i as f32) * 65.0, y + 42.0);
-                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, cfg.punctuation == *p, hover == HitAction::Punct(*p), &pal);
-                        hitboxes.push(HitBox { rc: brc, action: HitAction::Punct(*p) });
-                    }
-                    y += card_h + gap;
-
-                    let c5 = rect_f(cx0, y, cx1, y + card_h);
-                    draw_setting_card_shell(rt, c5, tr.title_paste, tr.desc_paste, 196.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    for (i, (p, lbl)) in [(PasteMethod::DirectType, tr.paste_direct), (PasteMethod::Clipboard, tr.paste_clipboard)].iter().enumerate() {
-                        let brc = rect_f(cx1 - 184.0 + (i as f32) * 90.0, y + 14.0, cx1 - 100.0 + (i as f32) * 90.0, y + 42.0);
-                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, cfg.paste_method == *p, hover == HitAction::Paste(*p), &pal);
-                        hitboxes.push(HitBox { rc: brc, action: HitAction::Paste(*p) });
-                    }
-                    y += card_h + gap;
+                    // 2. CONTROLS (Hotkey + Mode + Insertion Method)
+                    draw_section(&mut y, if ru { "УПРАВЛЕНИЕ" } else { "CONTROLS" }, 8.0);
 
                     let c6 = rect_f(cx0, y, cx1, y + card_h);
                     draw_setting_card_shell(rt, c6, tr.title_hotkey, tr.desc_hotkey, 180.0, hover == HitAction::RecordHotkey, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    let hk_rc = rect_f(cx1 - 166.0, y + 14.0, cx1 - 12.0, y + 42.0);
+                    let hk_rc = rect_f(cx1 - 166.0, y + 13.0, cx1 - 12.0, y + 41.0);
                     let hk_lbl = if rec_hk && rec_target_idx.is_none() {
                         tr.hotkey_press.to_string()
                     } else {
@@ -1827,34 +1918,75 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     hitboxes.push(HitBox { rc: c6, action: HitAction::RecordHotkey });
                     y += card_h + gap;
 
-                    let toggle_cards = [
-                        (HitAction::ToggleAutoCap, tr.title_autocap, tr.desc_autocap, cfg.auto_capitalize),
+                    let c2 = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(rt, c2, tr.title_mode, tr.desc_mode, 198.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                    for (i, (m, lbl)) in [(ActivationMode::Toggle, tr.mode_toggle), (ActivationMode::PushToTalk, tr.mode_ptt)].iter().enumerate() {
+                        let brc = rect_f(cx1 - 186.0 + (i as f32) * 90.0, y + 13.0, cx1 - 102.0 + (i as f32) * 90.0, y + 41.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_btn, cfg.mode == *m, hover == HitAction::Mode(*m), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::Mode(*m) });
+                    }
+                    y += card_h + gap;
+
+                    let c5 = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(rt, c5, tr.title_paste, tr.desc_paste, 196.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                    for (i, (p, lbl)) in [(PasteMethod::DirectType, tr.paste_direct), (PasteMethod::Clipboard, tr.paste_clipboard)].iter().enumerate() {
+                        let brc = rect_f(cx1 - 184.0 + (i as f32) * 90.0, y + 13.0, cx1 - 100.0 + (i as f32) * 90.0, y + 41.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, cfg.paste_method == *p, hover == HitAction::Paste(*p), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::Paste(*p) });
+                    }
+                    y += card_h + gap;
+
+                    // 3. SPEECH & TEXT (Speech Language + Punctuation + Capitalization)
+                    draw_section(&mut y, if ru { "РАСПОЗНАВАНИЕ И ТЕКСТ" } else { "SPEECH & TEXT" }, 8.0);
+
+                    let c3 = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(rt, c3, tr.title_asr_lang, tr.desc_asr_lang, 190.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                    for (i, (l, lbl)) in [(LanguageMode::Auto, tr.asr_auto), (LanguageMode::Ru, tr.asr_ru), (LanguageMode::En, tr.asr_en)].iter().enumerate() {
+                        let brc = rect_f(cx1 - 178.0 + (i as f32) * 57.0, y + 13.0, cx1 - 126.0 + (i as f32) * 57.0, y + 41.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_btn, cfg.language == *l, hover == HitAction::Lang(*l), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::Lang(*l) });
+                    }
+                    y += card_h + gap;
+
+                    let c4 = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(rt, c4, tr.title_punct, tr.desc_punct, 214.0, false, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                    for (i, (p, lbl)) in [(PunctuationMode::Auto, tr.punct_auto), (PunctuationMode::VoiceCommands, tr.punct_voice), (PunctuationMode::Off, tr.punct_off)].iter().enumerate() {
+                        let brc = rect_f(cx1 - 202.0 + (i as f32) * 65.0, y + 13.0, cx1 - 142.0 + (i as f32) * 65.0, y + 41.0);
+                        draw_pill_choice(rt, brc, lbl, &gfx.fmt_small_center, cfg.punctuation == *p, hover == HitAction::Punct(*p), &pal);
+                        hitboxes.push(HitBox { rc: brc, action: HitAction::Punct(*p) });
+                    }
+                    y += card_h + gap;
+
+                    let cap_rc = rect_f(cx0, y, cx1, y + card_h);
+                    draw_setting_card_shell(rt, cap_rc, tr.title_autocap, tr.desc_autocap, 96.0, hover == HitAction::ToggleAutoCap, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                    draw_text(rt, if cfg.auto_capitalize { tr.on_label } else { tr.off_label }, &gfx.fmt_small, rect_f(cx1 - 92.0, y + 17.0, cx1 - 54.0, y + 37.0), pal.text_muted);
+                    draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 17.0, cx1 - 14.0, y + 37.0), cfg.auto_capitalize, &pal);
+                    hitboxes.push(HitBox { rc: cap_rc, action: HitAction::ToggleAutoCap });
+                    y += card_h + gap;
+
+                    // 4. OVERLAY BEHAVIOR (less frequent extras)
+                    draw_section(&mut y, if ru { "ПОВЕДЕНИЕ ПАНЕЛИ" } else { "OVERLAY BEHAVIOR" }, 8.0);
+
+                    let extra_toggles = [
                         (HitAction::ToggleConfirm, tr.title_confirm, tr.desc_confirm, cfg.confirm_before_paste),
                         (
                             HitAction::ToggleCopyBtn,
-                            if cfg.ui_language == UiLanguage::Ru { "Кнопка копирования на панели" } else { "Copy button on overlay" },
-                            if cfg.ui_language == UiLanguage::Ru { "Показывать иконку быстрого копирования текста на карточке" } else { "Show quick copy icon button on the overlay footer" },
+                            if ru { "Кнопка копирования на панели" } else { "Copy button on overlay" },
+                            if ru { "Показывать иконку быстрого копирования текста на карточке" } else { "Show quick copy icon button on the overlay footer" },
                             cfg.show_copy_btn,
                         ),
                         (
                             HitAction::ToggleCtrlC,
-                            if cfg.ui_language == UiLanguage::Ru { "Копировать по Ctrl+C" } else { "Copy with Ctrl+C" },
-                            if cfg.ui_language == UiLanguage::Ru { "Нажатие Ctrl+C при открытой панели копирует готовый текст" } else { "Pressing Ctrl+C while overlay is open copies recognized text" },
+                            if ru { "Копировать по Ctrl+C" } else { "Copy with Ctrl+C" },
+                            if ru { "Нажатие Ctrl+C при открытой панели копирует готовый текст" } else { "Pressing Ctrl+C while overlay is open copies recognized text" },
                             cfg.ctrl_c_copies,
                         ),
                     ];
-                    for (act, title, desc, on) in toggle_cards {
+                    for (act, title, desc, on) in extra_toggles {
                         let crc = rect_f(cx0, y, cx1, y + card_h);
-                        let hov = hover == act;
-                        draw_setting_card_shell(rt, crc, title, desc, 96.0, hov, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                        draw_text(
-                            rt,
-                            if on { tr.on_label } else { tr.off_label },
-                            &gfx.fmt_small,
-                            rect_f(cx1 - 92.0, y + 18.0, cx1 - 54.0, y + 38.0),
-                            pal.text_muted,
-                        );
-                        draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 18.0, cx1 - 14.0, y + 38.0), on, &pal);
+                        draw_setting_card_shell(rt, crc, title, desc, 96.0, hover == act, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
+                        draw_text(rt, if on { tr.on_label } else { tr.off_label }, &gfx.fmt_small, rect_f(cx1 - 92.0, y + 17.0, cx1 - 54.0, y + 37.0), pal.text_muted);
+                        draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 17.0, cx1 - 14.0, y + 37.0), on, &pal);
                         hitboxes.push(HitBox { rc: crc, action: act });
                         y += card_h + gap;
                     }
@@ -2804,6 +2936,11 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     } else {
                         concat!("Build: ", env!("ZOR_BUILD_DATE"))
                     }),
+                    HitAction::TriggerUpdate => Some(if cfg.ui_language == UiLanguage::Ru {
+                        "Скачать новую версию и перезапустить ZOR"
+                    } else {
+                        "Download the latest version and restart ZOR"
+                    }),
                     _ => None,
                 };
                 if let Some(tip) = tooltip_msg {
@@ -2813,9 +2950,9 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         let tip_w = (mw.ceil() + 24.0).clamp(110.0, max_tip_w);
                         let (_, th) = gfx.d2d.measure_text(tip, &gfx.fmt_card_wrap, tip_w - 22.0, 120.0);
                         let tip_h = (th.ceil() + 14.0).clamp(30.0, 84.0);
-                        let min_tx = if hover == HitAction::VersionBadge { 12.0 } else { SIDEBAR_W + 18.0 };
+                        let min_tx = if matches!(hover, HitAction::VersionBadge | HitAction::TriggerUpdate) { 12.0 } else { SIDEBAR_W + 18.0 };
                         let tx = ((hb.rc.left + hb.rc.right - tip_w) * 0.5).clamp(min_tx, w - tip_w - 18.0);
-                        let prefer_above = matches!(hover, HitAction::HistoryLimit(_));
+                        let prefer_above = matches!(hover, HitAction::HistoryLimit(_) | HitAction::TriggerUpdate);
                         let ty = if prefer_above {
                             (hb.rc.top - tip_h - 8.0).max(12.0)
                         } else {

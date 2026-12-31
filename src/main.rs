@@ -9,6 +9,7 @@ mod i18n;
 mod overlay;
 mod paste;
 mod settings_win;
+mod system;
 mod theme;
 
 use asr::{AsrEngine, LiveUpdate, SessionResult, run_live_session};
@@ -21,7 +22,7 @@ use overlay::{
 };
 use settings_win::{
     SettingsTab, SettingsWindow, WM_SETTINGS_CONFIG_CHANGED, WM_SETTINGS_HISTORY_CLEAR,
-    WM_SETTINGS_HISTORY_COPY, WM_SETTINGS_RECORD_HOTKEY,
+    WM_SETTINGS_HISTORY_COPY, WM_SETTINGS_RECORD_HOTKEY, WM_SETTINGS_START_UPDATE,
 };
 use std::cell::RefCell;
 use std::ptr;
@@ -44,12 +45,12 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
-    HHOOK, HICON, KBDLLHOOKSTRUCT, KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowsHookExW,
-    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONUP,
-    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSEXW,
+    DestroyIcon, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow,
+    GetMessageW, HHOOK, HICON, KBDLLHOOKSTRUCT, KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+    MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer,
+    SetWindowsHookExW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_DESTROY, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONUP, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSEXW,
 };
 
 const WM_TRAY: u32 = WM_USER + 1;
@@ -58,6 +59,10 @@ const WM_HOTKEY_UP: u32 = WM_USER + 3;
 const WM_HOTKEY_CANCEL: u32 = WM_USER + 4;
 const WM_ASR_EVENT: u32 = WM_USER + 5;
 const WM_HOTKEY_RECORDED: u32 = WM_USER + 6;
+const WM_BRING_TO_FRONT: u32 = WM_USER + 90;
+const WM_UPDATE_FOUND: u32 = WM_USER + 91;
+const WM_UPDATE_READY_EXIT: u32 = WM_USER + 92;
+const WM_UPDATE_FAILED: u32 = WM_USER + 93;
 
 const TIMER_PULSE_ID: usize = 1;
 
@@ -99,7 +104,9 @@ struct AppState {
     last_detected_lang: String,
     worker_tx: Sender<WorkerMsg>,
     worker_rx: Receiver<WorkerMsg>,
+    available_update: Option<system::UpdateInfo>,
     tray_icon: HICON,
+    big_icon: HICON,
 }
 
 struct HookShared {
@@ -115,6 +122,8 @@ struct HookShared {
     recording_hotkey: bool,
     captured_hotkey: Option<CustomHotkey>,
 }
+
+static PENDING_UPDATE: Mutex<Option<system::UpdateInfo>> = Mutex::new(None);
 
 static HOOK_SHARED: Mutex<HookShared> = Mutex::new(HookShared {
     main_hwnd: 0,
@@ -304,66 +313,62 @@ unsafe extern "system" fn keyboard_hook_proc(
     unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
 }
 
-fn create_tray_icon(accent_rgb: (u8, u8, u8)) -> HICON {
-    const W: usize = 32;
-    const H: usize = 32;
-    let mut color = vec![0u8; W * H * 4];
-    let mut mask = vec![0u8; (W / 8) * H];
+fn create_zor_icon(accent_rgb: (u8, u8, u8), size: usize) -> HICON {
+    let w = size;
+    let h = size;
+    let mut color = vec![0u8; w * h * 4];
+    let mut mask = vec![0u8; (w / 8) * h];
 
     let (ar, ag, ab) = accent_rgb;
-    let half = 15.5f32;
+    let scale = size as f32 / 32.0;
+    let half = (size as f32 - 1.0) * 0.5;
     let box_half = 15.0f32;
     let corner_r = 7.5f32;
 
-    for y in 0..H {
-        for x in 0..W {
-            let idx = (y * W + x) * 4;
-            let px = x as f32 - half;
-            let py = y as f32 - half;
+    let arc_sdf = |px_abs: f32, py_abs: f32, cx: f32, r: f32, max_angle: f32, thick: f32| -> f32 {
+        let dx = px_abs + cx;
+        let angle = py_abs.atan2(dx);
+        let d = if angle <= max_angle {
+            (dx.hypot(py_abs) - r).abs()
+        } else {
+            let ex = r * max_angle.cos() - cx;
+            let ey = r * max_angle.sin();
+            (px_abs - ex).hypot(py_abs - ey)
+        };
+        d - thick
+    };
+
+    for y in 0..h {
+        for x in 0..w {
+            let idx = (y * w + x) * 4;
+            let px = (x as f32 - half) / scale;
+            let py = (y as f32 - half) / scale;
 
             let qx = px.abs() - (box_half - corner_r);
             let qy = py.abs() - (box_half - corner_r);
             let sd_bg = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - corner_r;
 
-            let bg_alpha = (0.5 - sd_bg).clamp(0.0, 1.0);
+            let bg_alpha = (0.5 - sd_bg * scale).clamp(0.0, 1.0);
             if bg_alpha <= 0.02 {
-                let byte_idx = y * (W / 8) + (x / 8);
+                let byte_idx = y * (w / 8) + (x / 8);
                 let bit = 7 - (x % 8);
                 mask[byte_idx] |= 1 << bit;
                 continue;
             }
 
-            // Cursor Wave: crisp I-beam cursor + symmetrical soundwave arcs
             let sd_bar = px.abs().hypot((py.abs() - 8.5).max(0.0)) - 1.35;
             let sd_serif = ((px.abs() - 2.6).max(0.0)).hypot((py.abs() - 8.8).abs()) - 1.2;
             let sd_cursor = sd_bar.min(sd_serif);
 
-            // Inner wave arcs (left & right)
-            let w1_cx = 3.2f32;
-            let w1_r = 9.2f32;
-            let w1_dx = px.abs() + w1_cx;
-            let sd_w1 = if py.abs() <= 5.8 && px.abs() >= 4.2 {
-                (w1_dx.hypot(py) - w1_r).abs() - 1.1
-            } else {
-                10.0
-            };
+            let sd_w1 = arc_sdf(px.abs(), py.abs(), 3.2, 9.2, 0.68, 1.1);
+            let sd_w2 = arc_sdf(px.abs(), py.abs(), 2.0, 12.2, 0.69, 0.95);
 
-            // Outer wave arcs (left & right)
-            let w2_cx = 2.0f32;
-            let w2_r = 12.2f32;
-            let w2_dx = px.abs() + w2_cx;
-            let sd_w2 = if py.abs() <= 7.8 && px.abs() >= 7.8 {
-                (w2_dx.hypot(py) - w2_r).abs() - 0.95
-            } else {
-                10.0
-            };
-
-            let cursor_cov = (0.5 - sd_cursor).clamp(0.0, 1.0);
-            let w1_cov = (0.5 - sd_w1).clamp(0.0, 1.0) * 0.90;
-            let w2_cov = (0.5 - sd_w2).clamp(0.0, 1.0) * 0.65;
+            let cursor_cov = (0.5 - sd_cursor * scale).clamp(0.0, 1.0);
+            let w1_cov = (0.5 - sd_w1 * scale).clamp(0.0, 1.0) * 0.90;
+            let w2_cov = (0.5 - sd_w2 * scale).clamp(0.0, 1.0) * 0.65;
             let fg_cov = cursor_cov.max(w1_cov).max(w2_cov);
 
-            let grad = 1.0 - ((y as f32 / H as f32) * 0.28);
+            let grad = 1.0 - ((y as f32 / h as f32) * 0.28);
             let br = (ar as f32 * grad).clamp(0.0, 255.0);
             let bg = (ag as f32 * grad).clamp(0.0, 255.0);
             let bb = (ab as f32 * grad).clamp(0.0, 255.0);
@@ -382,8 +387,8 @@ fn create_tray_icon(accent_rgb: (u8, u8, u8)) -> HICON {
     unsafe {
         CreateIcon(
             ptr::null_mut(),
-            W as i32,
-            H as i32,
+            w as i32,
+            h as i32,
             1,
             32,
             mask.as_ptr(),
@@ -722,6 +727,63 @@ unsafe extern "system" fn main_wnd_proc(
             }
             0
         }
+        WM_BRING_TO_FRONT => {
+            APP.with(|cell| {
+                if let Some(app) = cell.borrow().as_ref() {
+                    app.settings
+                        .open(SettingsTab::Overview, &app.config, &app.history);
+                }
+            });
+            0
+        }
+        WM_UPDATE_FOUND => {
+            let found = PENDING_UPDATE.lock().ok().and_then(|mut g| g.take());
+            if let Some(info) = found {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.settings.set_update_available(Some(info.version.clone()));
+                        app.available_update = Some(info);
+                    }
+                });
+            }
+            0
+        }
+        WM_SETTINGS_START_UPDATE => {
+            let info_opt = APP.with(|cell| {
+                cell.borrow()
+                    .as_ref()
+                    .and_then(|app| app.available_update.clone())
+            });
+            if let Some(info) = info_opt {
+                let main_hwnd_val = hwnd as isize;
+                thread::spawn(move || {
+                    match system::download_and_launch_updater(&info) {
+                        Ok(()) => unsafe {
+                            PostMessageW(main_hwnd_val as HWND, WM_UPDATE_READY_EXIT, 0, 0);
+                        },
+                        Err(_) => unsafe {
+                            PostMessageW(main_hwnd_val as HWND, WM_UPDATE_FAILED, 0, 0);
+                        },
+                    }
+                });
+            }
+            0
+        }
+        WM_UPDATE_READY_EXIT => {
+            unsafe {
+                remove_tray_icon(hwnd);
+                PostQuitMessage(0);
+            }
+            0
+        }
+        WM_UPDATE_FAILED => {
+            APP.with(|cell| {
+                if let Some(app) = cell.borrow().as_ref() {
+                    app.settings.set_updating(false);
+                }
+            });
+            0
+        }
         WM_OVERLAY_OPEN_SETTINGS => {
             let tab = match wparam {
                 1 => SettingsTab::Panel,
@@ -792,18 +854,23 @@ unsafe extern "system" fn main_wnd_proc(
                             app.config.overlay_look,
                             app.config.show_copy_btn,
                         );
-                        let new_icon = create_tray_icon(theme::accent_rgb(app.config.accent));
+                        let accent_rgb = theme::accent_rgb(app.config.accent);
+                        let new_icon = create_zor_icon(accent_rgb, 32);
+                        let new_big = create_zor_icon(accent_rgb, 256);
                         let tip = format!(
                             "ZOR ({}) | {}",
                             app.config.custom_hotkey.label(),
                             i18n::tr(app.config.ui_language).tray_tooltip_hint
                         );
                         update_tray_icon(app.main_hwnd, new_icon, &tip);
-                        app.settings.set_icon(new_icon);
+                        app.settings.set_icons(new_icon, new_big);
                         let old = app.tray_icon;
+                        let old_big = app.big_icon;
                         app.tray_icon = new_icon;
+                        app.big_icon = new_big;
                         unsafe {
                             DestroyIcon(old);
+                            DestroyIcon(old_big);
                         }
                     }
                     if geom_changed {
@@ -1124,6 +1191,33 @@ fn main() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
+    let _single_instance = match system::SingleInstanceGuard::acquire() {
+        Some(g) => g,
+        None => {
+            let existing = unsafe { FindWindowW(to_wide("ZorMainClass").as_ptr(), ptr::null()) };
+            if !existing.is_null() {
+                unsafe {
+                    PostMessageW(existing, WM_BRING_TO_FRONT, 0, 0);
+                }
+            }
+            let cfg = AppConfig::load();
+            let msg = if cfg.ui_language == UiLanguage::Ru {
+                "ZOR уже запущен (проверьте иконку в трее)."
+            } else {
+                "ZOR is already running (check the system tray)."
+            };
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    ptr::null_mut(),
+                    to_wide(msg).as_ptr(),
+                    to_wide("ZOR").as_ptr(),
+                    0x0000_0040, // MB_OK | MB_ICONINFORMATION
+                );
+            }
+            return;
+        }
+    };
+
     let engine = match AsrEngine::load() {
         Ok(e) => e,
         Err(e) => {
@@ -1175,7 +1269,9 @@ fn main() {
         return;
     }
 
-    let tray_icon = create_tray_icon(theme::accent_rgb(config.accent));
+    let init_accent_rgb = theme::accent_rgb(config.accent);
+    let tray_icon = create_zor_icon(init_accent_rgb, 32);
+    let big_icon = create_zor_icon(init_accent_rgb, 256);
 
     let overlay = match OverlayWindow::create(
         main_hwnd,
@@ -1193,7 +1289,7 @@ fn main() {
         }
     };
 
-    let settings = match SettingsWindow::create(main_hwnd, config.clone(), history.clone(), tray_icon) {
+    let settings = match SettingsWindow::create(main_hwnd, config.clone(), history.clone(), tray_icon, big_icon) {
         Ok(s) => s,
         Err(e) => {
             show_error_box(&e);
@@ -1246,8 +1342,22 @@ fn main() {
             last_detected_lang: "RU".to_string(),
             worker_tx,
             worker_rx,
+            available_update: None,
             tray_icon,
+            big_icon,
         });
+    });
+
+    let upd_hwnd = main_hwnd as isize;
+    thread::spawn(move || {
+        if let Some(info) = system::check_for_update() {
+            if let Ok(mut g) = PENDING_UPDATE.lock() {
+                *g = Some(info);
+            }
+            unsafe {
+                PostMessageW(upd_hwnd as HWND, WM_UPDATE_FOUND, 0, 0);
+            }
+        }
     });
 
     let hook: HHOOK = unsafe {
@@ -1268,6 +1378,7 @@ fn main() {
                 app.overlay.shutdown();
                 app.settings.shutdown();
                 DestroyIcon(app.tray_icon);
+                DestroyIcon(app.big_icon);
             }
         });
     }
