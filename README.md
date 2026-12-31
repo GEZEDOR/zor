@@ -19,10 +19,14 @@
 
 Press a hotkey anywhere, speak in English or Russian, and ZOR types your words directly where your cursor is. No cloud, no telemetry, ~1.8 MB executable.
 
+<p align="center">
+  <img src="assets/overlay-preview.png" width="460" alt="ZOR floating overlay preview" />
+</p>
+
 ## Features
 
 - **100% offline & fast**: Powered by Telegram's TinyASR (~38 MB model) with automatic RU/EN language detection or manual lock.
-- **Toggle or Push-to-Talk**: Tap once or hold your hotkey to speak. Supports any custom key or combo.
+- **Toggle or Push-to-Talk**: Tap once or hold your hotkey to speak. Supports any keyboard key, mouse button (`Mouse 4`, `Mouse 5`, `Mouse Middle`), media keys, and a secondary hotkey.
 - **Interactive overlay**: Appears on your active monitor, draggable and resizable, with Card and Compact styles. Click the text to pause and edit inline (`Ctrl+A`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Enter`).
 - **Fast text insertion**: Instant `Ctrl+V` paste by default (hidden from Windows Clipboard History `Win+V` and restores text clipboard), plus optional Direct Unicode typing that never touches the clipboard.
 - **Smart punctuation**: Automatic by model, spoken commands (see below), or off.
@@ -105,10 +109,14 @@ MIT
 
 Нажми горячую клавишу в любом окне, скажи текст на русском или английском, и ZOR сразу вставит его туда, где стоит курсор. Без облака и телеметрии, исполняемый файл весит ~1.8 МБ.
 
+<p align="center">
+  <img src="assets/overlay-preview.png" width="460" alt="Превью плавающей панели ZOR" />
+</p>
+
 ## Возможности
 
 - **100% офлайн и быстро**: работает на Telegram TinyASR (модель ~38 МБ) с автоопределением языка RU/EN или фиксацией одного языка.
-- **Toggle или Push-to-Talk**: нажми один раз или удерживай клавишу во время речи. Поддерживает любые клавиши и комбинации.
+- **Toggle или Push-to-Talk**: нажми один раз или удерживай клавишу во время речи. Поддерживает любые клавиши клавиатуры, кнопки мыши (`Mouse 4`, `Mouse 5`, `Mouse Middle`), медиа-клавиши и дополнительный второй бинд.
 - **Интерактивный оверлей**: появляется на активном мониторе, перетаскивается и меняет размер, есть стили «Карточка» и «Компактная». Клик по тексту ставит паузу и открывает редактирование на месте (`Ctrl+A`, `Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Enter`).
 - **Быстрая вставка текста**: мгновенная вставка через `Ctrl+V` по умолчанию (скрыто от истории буфера Windows `Win+V` с восстановлением текстового буфера), плюс опциональный прямой Unicode-ввод без касания буфера обмена.
 - **Умная пунктуация**: автоматически от модели, голосовыми командами (см. таблицу ниже) или выключена.
