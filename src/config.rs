@@ -335,7 +335,7 @@ fn default_voice_send_words() -> String {
 }
 
 fn default_ui_lang() -> UiLanguage {
-    UiLanguage::Ru
+    UiLanguage::En
 }
 
 fn default_theme_mode() -> ThemeMode {
@@ -365,7 +365,7 @@ fn default_history_limit() -> usize {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            ui_language: UiLanguage::Ru,
+            ui_language: UiLanguage::En,
             theme: ThemeMode::System,
             accent: AccentColor::Purple,
             mode: ActivationMode::Toggle,
