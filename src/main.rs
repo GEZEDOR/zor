@@ -67,6 +67,7 @@ const WM_UPDATE_FAILED: u32 = WM_USER + 93;
 
 const TIMER_PULSE_ID: usize = 1;
 const TIMER_IDLE_UPDATE_ID: usize = 2;
+const TIMER_UPDATE_CHECK_ID: usize = 3;
 
 const STOP_INSERT: u8 = 0;
 const STOP_CANCEL: u8 = 1;
@@ -108,6 +109,7 @@ struct AppState {
     worker_rx: Receiver<WorkerMsg>,
     available_update: Option<system::UpdateInfo>,
     auto_update_started: bool,
+    last_update_check: std::time::Instant,
     tray_icon: HICON,
     big_icon: HICON,
 }
@@ -436,6 +438,16 @@ fn spawn_update_check(main_hwnd: HWND) {
             }
         }
     });
+}
+
+fn maybe_check_updates(app: &mut AppState) {
+    if app.available_update.is_none()
+        && !app.auto_update_started
+        && app.last_update_check.elapsed().as_secs() >= 300
+    {
+        app.last_update_check = std::time::Instant::now();
+        spawn_update_check(app.main_hwnd);
+    }
 }
 
 fn create_zor_icon(accent_rgb: (u8, u8, u8), size: usize) -> HICON {
@@ -797,9 +809,10 @@ unsafe extern "system" fn main_wnd_proc(
             let event = (lparam & 0xFFFF) as u32;
             if event == WM_LBUTTONUP {
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow().as_ref() {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
                         app.settings
                             .open(SettingsTab::Overview, &app.config, &app.history);
+                        maybe_check_updates(app);
                     }
                 });
             } else if event == WM_RBUTTONUP {
@@ -813,17 +826,19 @@ unsafe extern "system" fn main_wnd_proc(
                 match cmd {
                     CMD_OPEN_SETTINGS => {
                         APP.with(|cell| {
-                            if let Some(app) = cell.borrow().as_ref() {
+                            if let Some(app) = cell.borrow_mut().as_mut() {
                                 app.settings
                                     .open(SettingsTab::Overview, &app.config, &app.history);
+                                maybe_check_updates(app);
                             }
                         });
                     }
                     CMD_OPEN_HISTORY => {
                         APP.with(|cell| {
-                            if let Some(app) = cell.borrow().as_ref() {
+                            if let Some(app) = cell.borrow_mut().as_mut() {
                                 app.settings
                                     .open(SettingsTab::History, &app.config, &app.history);
+                                maybe_check_updates(app);
                             }
                         });
                     }
@@ -1350,6 +1365,12 @@ unsafe extern "system" fn main_wnd_proc(
                         }
                     });
                 }
+            } else if wparam == TIMER_UPDATE_CHECK_ID {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        maybe_check_updates(app);
+                    }
+                });
             }
             0
         }
@@ -1538,6 +1559,7 @@ fn main() {
             worker_rx,
             available_update: None,
             auto_update_started: false,
+            last_update_check: std::time::Instant::now(),
             tray_icon,
             big_icon,
         });
@@ -1553,6 +1575,9 @@ fn main() {
     }
 
     spawn_update_check(main_hwnd);
+    unsafe {
+        SetTimer(main_hwnd, TIMER_UPDATE_CHECK_ID, 30 * 60 * 1000, None);
+    }
 
     let hook: HHOOK = unsafe {
         SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), ptr::null_mut(), 0)

@@ -1277,7 +1277,10 @@ unsafe extern "system" fn settings_wnd_proc(
                                 notify_msg = Some(WM_SETTINGS_HISTORY_CLEAR);
                             }
                         }
-                        HitAction::VersionBadge | HitAction::None => {}
+                        HitAction::VersionBadge => {
+                            crate::system::open_url("https://github.com/GEZEDOR/zor");
+                        }
+                        HitAction::None => {}
                     }
                 });
 
@@ -1791,21 +1794,6 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         true,
                         Some(HitAction::RecordHotkey),
                     ));
-                    let sec_hk_lbl = if rec_hk && rec_secondary {
-                        tr.hotkey_press.to_string()
-                    } else if let Some(shk) = cfg.secondary_hotkey {
-                        shk.label()
-                    } else if cfg.ui_language == UiLanguage::Ru {
-                        "Не назначен".into()
-                    } else {
-                        "Not set".into()
-                    };
-                    rows.push((
-                        sec_hk_lbl,
-                        if cfg.ui_language == UiLanguage::Ru { "Доп. бинд (клавиатура или мышь)".into() } else { "Secondary bind (keyboard or mouse)".into() },
-                        cfg.secondary_hotkey.is_some(),
-                        Some(HitAction::RecordSecondaryHotkey),
-                    ));
                     rows.push((
                         "Esc".into(),
                         if cfg.ui_language == UiLanguage::Ru { "Отменить запись и закрыть панель".into() } else { "Cancel dictation and hide overlay".into() },
@@ -1922,73 +1910,107 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                             draw_icon_check(rt, stroke, ccx, ccy, 4.2, ccol);
                         }
 
-                        // Keycap pill
-                        let key_rc = rect_f(cx0 + 44.0, ry + 6.0, cx0 + 224.0, ry + row_h - 6.0);
-                        let is_rec_row = (i == 0 && rec_hk && !rec_secondary && rec_target_idx.is_none())
-                            || (i == 1 && rec_hk && rec_secondary)
-                            || matches!(click_act, Some(HitAction::RecordTargetHotkey(ti)) if rec_hk && rec_target_idx == Some(ti));
-                        fill_round_rect(
-                            rt,
-                            key_rc,
-                            6.0,
-                            if is_rec_row { pal.accent } else if is_hov { pal.accent_soft } else { pal.bg },
-                        );
-                        stroke_round_rect(
-                            rt,
-                            key_rc,
-                            6.0,
-                            1.0,
-                            if is_rec_row || is_hov { pal.accent } else { pal.border },
-                        );
-                        draw_text(
-                            rt,
-                            &key_lbl,
-                            &gfx.fmt_small_center,
-                            key_rc,
-                            if is_rec_row { rgba(255, 255, 255, 1.0) } else if active { pal.text } else { pal.text_muted },
-                        );
+                        // Keycap pill(s)
+                        if i == 0 {
+                            let has_sec = cfg.secondary_hotkey.is_some() || (rec_hk && rec_secondary);
+                            let is_rec_main = rec_hk && !rec_secondary && rec_target_idx.is_none();
+                            let is_rec_sec = rec_hk && rec_secondary;
 
-                        // Description
-                        let desc_right = if i == 1 && cfg.secondary_hotkey.is_some() {
-                            cx1 - 44.0
-                        } else {
-                            cx1 - 16.0
-                        };
-                        draw_text(
-                            rt,
-                            &desc,
-                            &gfx.fmt_small,
-                            rect_f(cx0 + 238.0, ry, desc_right, ry + row_h),
-                            if active { pal.text_secondary } else { pal.text_muted },
-                        );
+                            if !has_sec {
+                                let k1_rc = rect_f(cx0 + 44.0, ry + 6.0, cx0 + 192.0, ry + row_h - 6.0);
+                                let plus_rc = rect_f(cx0 + 198.0, ry + 6.0, cx0 + 224.0, ry + row_h - 6.0);
+                                let k1_hov = hover == HitAction::RecordHotkey;
+                                let plus_hov = hover == HitAction::RecordSecondaryHotkey;
 
-                        if i == 1 && cfg.secondary_hotkey.is_some() {
-                            let clr_rc = rect_f(cx1 - 38.0, ry + 7.0, cx1 - 14.0, ry + row_h - 7.0);
-                            if hover == HitAction::ClearSecondaryHotkey {
-                                fill_round_rect(rt, clr_rc, 6.0, rgba(239, 68, 68, 0.16));
-                            }
-                            draw_icon_close(
-                                rt,
-                                stroke,
-                                (clr_rc.left + clr_rc.right) * 0.5,
-                                (clr_rc.top + clr_rc.bottom) * 0.5,
-                                4.5,
-                                if hover == HitAction::ClearSecondaryHotkey {
-                                    rgba(239, 68, 68, 1.0)
-                                } else {
-                                    pal.text_muted
-                                },
-                            );
-                            hitboxes.push(HitBox { rc: clr_rc, action: HitAction::ClearSecondaryHotkey });
-                        }
+                                fill_round_rect(rt, k1_rc, 6.0, if is_rec_main { pal.accent } else if k1_hov { pal.accent_soft } else { pal.bg });
+                                stroke_round_rect(rt, k1_rc, 6.0, 1.0, if is_rec_main || k1_hov { pal.accent } else { pal.border });
+                                draw_text(rt, &key_lbl, &gfx.fmt_small_center, k1_rc, if is_rec_main { rgba(255, 255, 255, 1.0) } else { pal.text });
 
-                        if let Some(act) = click_act {
-                            let hit_rc = if i == 1 && cfg.secondary_hotkey.is_some() {
-                                rect_f(row_rc.left, row_rc.top, cx1 - 42.0, row_rc.bottom)
+                                fill_round_rect(rt, plus_rc, 6.0, if plus_hov { pal.accent_soft } else { pal.bg });
+                                stroke_round_rect(rt, plus_rc, 6.0, 1.0, if plus_hov { pal.accent } else { pal.border });
+                                draw_text(rt, "+", &gfx.fmt_btn, plus_rc, if plus_hov { pal.accent } else { pal.text_muted });
+
+                                hitboxes.push(HitBox { rc: plus_rc, action: HitAction::RecordSecondaryHotkey });
+                                hitboxes.push(HitBox { rc: k1_rc, action: HitAction::RecordHotkey });
                             } else {
-                                row_rc
-                            };
-                            hitboxes.push(HitBox { rc: hit_rc, action: act });
+                                let k1_rc = rect_f(cx0 + 44.0, ry + 6.0, cx0 + 122.0, ry + row_h - 6.0);
+                                let k2_rc = rect_f(cx0 + 126.0, ry + 6.0, cx0 + 200.0, ry + row_h - 6.0);
+                                let clr_rc = rect_f(cx0 + 204.0, ry + 6.0, cx0 + 224.0, ry + row_h - 6.0);
+                                let k1_hov = hover == HitAction::RecordHotkey;
+                                let k2_hov = hover == HitAction::RecordSecondaryHotkey;
+                                let clr_hov = hover == HitAction::ClearSecondaryHotkey;
+
+                                fill_round_rect(rt, k1_rc, 6.0, if is_rec_main { pal.accent } else if k1_hov { pal.accent_soft } else { pal.bg });
+                                stroke_round_rect(rt, k1_rc, 6.0, 1.0, if is_rec_main || k1_hov { pal.accent } else { pal.border });
+                                draw_text(rt, &key_lbl, &gfx.fmt_small_center, k1_rc, if is_rec_main { rgba(255, 255, 255, 1.0) } else { pal.text });
+
+                                let sec_lbl = if is_rec_sec {
+                                    "...".to_string()
+                                } else {
+                                    cfg.secondary_hotkey.map(|h| h.label()).unwrap_or_default()
+                                };
+                                fill_round_rect(rt, k2_rc, 6.0, if is_rec_sec { pal.accent } else if k2_hov { pal.accent_soft } else { pal.bg });
+                                stroke_round_rect(rt, k2_rc, 6.0, 1.0, if is_rec_sec || k2_hov { pal.accent } else { pal.border });
+                                draw_text(rt, &sec_lbl, &gfx.fmt_small_center, k2_rc, if is_rec_sec { rgba(255, 255, 255, 1.0) } else { pal.text });
+
+                                fill_round_rect(rt, clr_rc, 6.0, if clr_hov { rgba(239, 68, 68, 0.16) } else { pal.bg });
+                                stroke_round_rect(rt, clr_rc, 6.0, 1.0, if clr_hov { rgba(239, 68, 68, 0.7) } else { pal.border });
+                                draw_icon_close(
+                                    rt,
+                                    stroke,
+                                    (clr_rc.left + clr_rc.right) * 0.5,
+                                    (clr_rc.top + clr_rc.bottom) * 0.5,
+                                    4.0,
+                                    if clr_hov { rgba(239, 68, 68, 1.0) } else { pal.text_muted },
+                                );
+
+                                hitboxes.push(HitBox { rc: clr_rc, action: HitAction::ClearSecondaryHotkey });
+                                hitboxes.push(HitBox { rc: k2_rc, action: HitAction::RecordSecondaryHotkey });
+                                hitboxes.push(HitBox { rc: k1_rc, action: HitAction::RecordHotkey });
+                            }
+
+                            draw_text(
+                                rt,
+                                &desc,
+                                &gfx.fmt_small,
+                                rect_f(cx0 + 238.0, ry, cx1 - 16.0, ry + row_h),
+                                pal.text_secondary,
+                            );
+                        } else {
+                            let key_rc = rect_f(cx0 + 44.0, ry + 6.0, cx0 + 224.0, ry + row_h - 6.0);
+                            let is_rec_row = matches!(click_act, Some(HitAction::RecordTargetHotkey(ti)) if rec_hk && rec_target_idx == Some(ti));
+                            fill_round_rect(
+                                rt,
+                                key_rc,
+                                6.0,
+                                if is_rec_row { pal.accent } else if is_hov { pal.accent_soft } else { pal.bg },
+                            );
+                            stroke_round_rect(
+                                rt,
+                                key_rc,
+                                6.0,
+                                1.0,
+                                if is_rec_row || is_hov { pal.accent } else { pal.border },
+                            );
+                            draw_text(
+                                rt,
+                                &key_lbl,
+                                &gfx.fmt_small_center,
+                                key_rc,
+                                if is_rec_row { rgba(255, 255, 255, 1.0) } else if active { pal.text } else { pal.text_muted },
+                            );
+
+                            draw_text(
+                                rt,
+                                &desc,
+                                &gfx.fmt_small,
+                                rect_f(cx0 + 238.0, ry, cx1 - 16.0, ry + row_h),
+                                if active { pal.text_secondary } else { pal.text_muted },
+                            );
+
+                            if let Some(act) = click_act {
+                                hitboxes.push(HitBox { rc: row_rc, action: act });
+                            }
                         }
                         ry += row_h;
                     }
@@ -2062,57 +2084,48 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     draw_section(&mut y, if ru { "УПРАВЛЕНИЕ" } else { "CONTROLS" }, 8.0);
 
                     let c6 = rect_f(cx0, y, cx1, y + card_h);
-                    draw_setting_card_shell(rt, c6, tr.title_hotkey, tr.desc_hotkey, 180.0, hover == HitAction::RecordHotkey, &gfx.fmt_card_title, &gfx.fmt_card_desc, &pal);
-                    let hk_rc = rect_f(cx1 - 166.0, y + 13.0, cx1 - 12.0, y + 41.0);
-                    let hk_lbl = if rec_hk && !rec_secondary && rec_target_idx.is_none() {
-                        tr.hotkey_press.to_string()
-                    } else {
-                        cfg.custom_hotkey.label()
-                    };
-                    draw_pill_choice(rt, hk_rc, &hk_lbl, &gfx.fmt_btn, rec_hk && !rec_secondary && rec_target_idx.is_none(), hover == HitAction::RecordHotkey, &pal);
-                    hitboxes.push(HitBox { rc: c6, action: HitAction::RecordHotkey });
-                    y += card_h + gap;
-
-                    let c6b = rect_f(cx0, y, cx1, y + card_h);
+                    let has_sec = cfg.secondary_hotkey.is_some() || (rec_hk && rec_secondary);
                     draw_setting_card_shell(
                         rt,
-                        c6b,
-                        if ru { "Доп. клавиша" } else { "Secondary hotkey" },
-                        if ru { "Второй бинд для диктовки (например, кнопка мыши)" } else { "Second trigger for dictation (e.g. a mouse button)" },
-                        if cfg.secondary_hotkey.is_some() { 214.0 } else { 180.0 },
-                        hover == HitAction::RecordSecondaryHotkey,
+                        c6,
+                        tr.title_hotkey,
+                        tr.desc_hotkey,
+                        if has_sec { 256.0 } else { 206.0 },
+                        false,
                         &gfx.fmt_card_title,
                         &gfx.fmt_card_desc,
                         &pal,
                     );
-                    let shk_right = if cfg.secondary_hotkey.is_some() { cx1 - 46.0 } else { cx1 - 12.0 };
-                    let shk_rc = rect_f(shk_right - 154.0, y + 13.0, shk_right, y + 41.0);
-                    let shk_lbl = if rec_hk && rec_secondary {
+                    let is_rec_main = rec_hk && !rec_secondary && rec_target_idx.is_none();
+                    let hk_lbl = if is_rec_main {
                         tr.hotkey_press.to_string()
-                    } else if let Some(shk) = cfg.secondary_hotkey {
-                        shk.label()
-                    } else if ru {
-                        "Назначить".to_string()
                     } else {
-                        "Not set".to_string()
+                        cfg.custom_hotkey.label()
                     };
-                    draw_pill_choice(rt, shk_rc, &shk_lbl, &gfx.fmt_btn, rec_hk && rec_secondary, hover == HitAction::RecordSecondaryHotkey, &pal);
-                    if cfg.secondary_hotkey.is_some() {
-                        let clr_rc = rect_f(cx1 - 40.0, y + 13.0, cx1 - 12.0, y + 41.0);
+                    if !has_sec {
+                        let hk_rc = rect_f(cx1 - 196.0, y + 13.0, cx1 - 44.0, y + 41.0);
+                        let plus_rc = rect_f(cx1 - 38.0, y + 13.0, cx1 - 12.0, y + 41.0);
+                        draw_pill_choice(rt, hk_rc, &hk_lbl, &gfx.fmt_btn, is_rec_main, hover == HitAction::RecordHotkey, &pal);
+                        let plus_hov = hover == HitAction::RecordSecondaryHotkey;
+                        fill_round_rect(rt, plus_rc, 8.0, if plus_hov { pal.accent_soft } else { pal.bg });
+                        stroke_round_rect(rt, plus_rc, 8.0, 1.0, if plus_hov { pal.accent } else { pal.border });
+                        draw_text(rt, "+", &gfx.fmt_btn, plus_rc, if plus_hov { pal.accent } else { pal.text_muted });
+                        hitboxes.push(HitBox { rc: plus_rc, action: HitAction::RecordSecondaryHotkey });
+                        hitboxes.push(HitBox { rc: hk_rc, action: HitAction::RecordHotkey });
+                    } else {
+                        let hk_rc = rect_f(cx1 - 246.0, y + 13.0, cx1 - 146.0, y + 41.0);
+                        let shk_rc = rect_f(cx1 - 140.0, y + 13.0, cx1 - 42.0, y + 41.0);
+                        let clr_rc = rect_f(cx1 - 36.0, y + 13.0, cx1 - 12.0, y + 41.0);
+                        draw_pill_choice(rt, hk_rc, &hk_lbl, &gfx.fmt_small_center, is_rec_main, hover == HitAction::RecordHotkey, &pal);
+                        let shk_lbl = if rec_hk && rec_secondary {
+                            "...".to_string()
+                        } else {
+                            cfg.secondary_hotkey.map(|h| h.label()).unwrap_or_default()
+                        };
+                        draw_pill_choice(rt, shk_rc, &shk_lbl, &gfx.fmt_small_center, rec_hk && rec_secondary, hover == HitAction::RecordSecondaryHotkey, &pal);
                         let clr_hov = hover == HitAction::ClearSecondaryHotkey;
-                        fill_round_rect(
-                            rt,
-                            clr_rc,
-                            8.0,
-                            if clr_hov { rgba(239, 68, 68, 0.16) } else { pal.bg },
-                        );
-                        stroke_round_rect(
-                            rt,
-                            clr_rc,
-                            8.0,
-                            1.0,
-                            if clr_hov { rgba(239, 68, 68, 0.7) } else { pal.border },
-                        );
+                        fill_round_rect(rt, clr_rc, 8.0, if clr_hov { rgba(239, 68, 68, 0.16) } else { pal.bg });
+                        stroke_round_rect(rt, clr_rc, 8.0, 1.0, if clr_hov { rgba(239, 68, 68, 0.7) } else { pal.border });
                         draw_icon_close(
                             rt,
                             stroke,
@@ -2122,9 +2135,8 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                             if clr_hov { rgba(239, 68, 68, 1.0) } else { pal.text_muted },
                         );
                         hitboxes.push(HitBox { rc: clr_rc, action: HitAction::ClearSecondaryHotkey });
-                        hitboxes.push(HitBox { rc: rect_f(c6b.left, c6b.top, cx1 - 44.0, c6b.bottom), action: HitAction::RecordSecondaryHotkey });
-                    } else {
-                        hitboxes.push(HitBox { rc: c6b, action: HitAction::RecordSecondaryHotkey });
+                        hitboxes.push(HitBox { rc: shk_rc, action: HitAction::RecordSecondaryHotkey });
+                        hitboxes.push(HitBox { rc: hk_rc, action: HitAction::RecordHotkey });
                     }
                     y += card_h + gap;
 
@@ -3142,9 +3154,9 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         "History entry limit"
                     }),
                     HitAction::VersionBadge => Some(if cfg.ui_language == UiLanguage::Ru {
-                        concat!("Сборка: ", env!("ZOR_BUILD_DATE"))
+                        concat!("Сборка: ", env!("ZOR_BUILD_DATE"), " · GitHub")
                     } else {
-                        concat!("Build: ", env!("ZOR_BUILD_DATE"))
+                        concat!("Build: ", env!("ZOR_BUILD_DATE"), " · GitHub")
                     }),
                     HitAction::TriggerUpdate => Some(if cfg.ui_language == UiLanguage::Ru {
                         "Скачать новую версию и перезапустить ZOR"
@@ -3152,9 +3164,9 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                         "Download the latest version and restart ZOR"
                     }),
                     HitAction::RecordSecondaryHotkey => Some(if cfg.ui_language == UiLanguage::Ru {
-                        "Второй бинд для диктовки, например кнопка мыши"
+                        "Добавить второй бинд (например, кнопка мыши)"
                     } else {
-                        "Extra trigger for dictation, e.g. a mouse button"
+                        "Add a second bind (e.g. a mouse button)"
                     }),
                     HitAction::ClearSecondaryHotkey => Some(if cfg.ui_language == UiLanguage::Ru {
                         "Убрать доп. бинд"
