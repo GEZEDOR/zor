@@ -51,6 +51,7 @@ const SIDEBAR_W: f32 = 178.0;
 const SEARCH_EDIT_ID: usize = 3001;
 const KEYWORDS_EDIT_ID: usize = 3002;
 const TOAST_TIMER_ID: usize = 77;
+const UPDATE_ANIM_TIMER_ID: usize = 78;
 
 const PALETTE_COLORS: &[(u8, u8, u8)] = &[
     (139, 92, 246),
@@ -198,6 +199,7 @@ struct SettingsState {
     autostart_enabled: bool,
     available_update: Option<String>,
     updating: bool,
+    update_anim_tick: u8,
     gfx: Option<SettingsGfx>,
 }
 
@@ -236,6 +238,7 @@ impl Default for SettingsState {
             autostart_enabled: false,
             available_update: None,
             updating: false,
+            update_anim_tick: 0,
             gfx: None,
         }
     }
@@ -560,14 +563,26 @@ impl SettingsWindow {
         }
     }
 
+    pub fn is_visible(&self) -> bool {
+        SSTATE.with(|s| s.borrow().visible)
+    }
+
     pub fn set_updating(&self, updating: bool) {
         let vis = SSTATE.with(|s| {
             let mut st = s.borrow_mut();
             st.updating = updating;
+            if updating {
+                st.update_anim_tick = 0;
+            }
             st.visible
         });
-        if vis {
-            unsafe {
+        unsafe {
+            if updating {
+                SetTimer(self.hwnd, UPDATE_ANIM_TIMER_ID, 380, None);
+            } else {
+                KillTimer(self.hwnd, UPDATE_ANIM_TIMER_ID);
+            }
+            if vis {
                 InvalidateRect(self.hwnd, ptr::null(), 0);
             }
         }
@@ -740,6 +755,22 @@ unsafe extern "system" fn settings_wnd_proc(
                     st.copied_hist_id = None;
                 });
                 unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            } else if wparam == UPDATE_ANIM_TIMER_ID {
+                let keep = SSTATE.with(|s| {
+                    let mut st = s.borrow_mut();
+                    if st.updating {
+                        st.update_anim_tick = (st.update_anim_tick + 1) % 3;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                unsafe {
+                    if !keep {
+                        KillTimer(hwnd, UPDATE_ANIM_TIMER_ID);
+                    }
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
             }
@@ -1035,15 +1066,13 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                         }
                         HitAction::ToggleAutoUpdates => {
-                            st.config.auto_check_updates = !st.config.auto_check_updates;
-                            if !st.config.auto_check_updates {
-                                st.available_update = None;
-                            }
+                            st.config.auto_update = !st.config.auto_update;
                             notify_msg = Some(WM_SETTINGS_CONFIG_CHANGED);
                         }
                         HitAction::TriggerUpdate => {
                             if !st.updating && st.available_update.is_some() {
                                 st.updating = true;
+                                st.update_anim_tick = 0;
                                 notify_msg = Some(WM_SETTINGS_START_UPDATE);
                             }
                         }
@@ -1237,6 +1266,11 @@ unsafe extern "system" fn settings_wnd_proc(
                     }
                 }
                 if let Some(m) = notify_msg {
+                    if m == WM_SETTINGS_START_UPDATE {
+                        unsafe {
+                            SetTimer(hwnd, UPDATE_ANIM_TIMER_ID, 380, None);
+                        }
+                    }
                     if main_hwnd != 0 {
                         unsafe {
                             PostMessageW(main_hwnd as HWND, m, 0, 0);
@@ -1404,6 +1438,7 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
         let autostart_on = st.autostart_enabled;
         let avail_update = st.available_update.clone();
         let is_updating = st.updating;
+        let update_anim_tick = st.update_anim_tick;
         let toast_text = st.toast_text.clone();
         let query = st.search_query.clone();
         let history_entries: Vec<(u64, String, String, String, bool)> = st
@@ -1555,20 +1590,41 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     },
                 );
                 stroke_round_rect(rt, upd_rc, 8.0, 1.0, pal.accent);
-                let upd_lbl = if is_updating {
-                    if cfg.ui_language == UiLanguage::Ru { "Обновление...".to_string() } else { "Updating...".to_string() }
-                } else if cfg.ui_language == UiLanguage::Ru {
-                    format!("Обновить {upd_ver}")
+                let upd_col = if upd_hov && !is_updating {
+                    rgba(255, 255, 255, 1.0)
                 } else {
-                    format!("Update {upd_ver}")
+                    pal.accent
                 };
-                draw_text(
-                    rt,
-                    &upd_lbl,
-                    &gfx.fmt_small_center,
-                    upd_rc,
-                    if upd_hov && !is_updating { rgba(255, 255, 255, 1.0) } else { pal.accent },
-                );
+                if is_updating {
+                    let base = if cfg.ui_language == UiLanguage::Ru {
+                        "Обновление"
+                    } else {
+                        "Updating"
+                    };
+                    let dots = match update_anim_tick % 3 {
+                        0 => ".",
+                        1 => "..",
+                        _ => "...",
+                    };
+                    let (bw, _) = gfx.d2d.measure_text(base, &gfx.fmt_small, 140.0, 24.0);
+                    let (dw, _) = gfx.d2d.measure_text("...", &gfx.fmt_small, 30.0, 24.0);
+                    let start_x = ((upd_rc.left + upd_rc.right - (bw + dw)) * 0.5).max(upd_rc.left + 8.0);
+                    let anim_lbl = format!("{base}{dots}");
+                    draw_text(
+                        rt,
+                        &anim_lbl,
+                        &gfx.fmt_small,
+                        rect_f(start_x, upd_rc.top, upd_rc.right - 4.0, upd_rc.bottom),
+                        upd_col,
+                    );
+                } else {
+                    let upd_lbl = if cfg.ui_language == UiLanguage::Ru {
+                        format!("Обновить {upd_ver}")
+                    } else {
+                        format!("Update {upd_ver}")
+                    };
+                    draw_text(rt, &upd_lbl, &gfx.fmt_small_center, upd_rc, upd_col);
+                }
                 hitboxes.push(HitBox { rc: upd_rc, action: HitAction::TriggerUpdate });
             }
 
@@ -1906,16 +1962,16 @@ unsafe fn paint_settings_d2d(hwnd: HWND) {
                     draw_setting_card_shell(
                         rt,
                         upd_cfg_rc,
-                        if ru { "Автообновления" } else { "Auto-check updates" },
-                        if ru { "Проверять новые релизы на GitHub при запуске" } else { "Check GitHub Releases on startup and show Update button" },
+                        if ru { "Автообновления" } else { "Auto-update" },
+                        if ru { "Устанавливать обновления автоматически в режиме простоя" } else { "Automatically install updates when your PC is idle" },
                         96.0,
                         hover == HitAction::ToggleAutoUpdates,
                         &gfx.fmt_card_title,
                         &gfx.fmt_card_desc,
                         &pal,
                     );
-                    draw_text(rt, if cfg.auto_check_updates { tr.on_label } else { tr.off_label }, &gfx.fmt_small, rect_f(cx1 - 92.0, y + 17.0, cx1 - 54.0, y + 37.0), pal.text_muted);
-                    draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 17.0, cx1 - 14.0, y + 37.0), cfg.auto_check_updates, &pal);
+                    draw_text(rt, if cfg.auto_update { tr.on_label } else { tr.off_label }, &gfx.fmt_small, rect_f(cx1 - 92.0, y + 17.0, cx1 - 54.0, y + 37.0), pal.text_muted);
+                    draw_toggle_switch(rt, rect_f(cx1 - 52.0, y + 17.0, cx1 - 14.0, y + 37.0), cfg.auto_update, &pal);
                     hitboxes.push(HitBox { rc: upd_cfg_rc, action: HitAction::ToggleAutoUpdates });
                     y += card_h + gap;
 

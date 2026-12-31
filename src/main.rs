@@ -65,6 +65,7 @@ const WM_UPDATE_READY_EXIT: u32 = WM_USER + 92;
 const WM_UPDATE_FAILED: u32 = WM_USER + 93;
 
 const TIMER_PULSE_ID: usize = 1;
+const TIMER_IDLE_UPDATE_ID: usize = 2;
 
 const STOP_INSERT: u8 = 0;
 const STOP_CANCEL: u8 = 1;
@@ -105,6 +106,7 @@ struct AppState {
     worker_tx: Sender<WorkerMsg>,
     worker_rx: Receiver<WorkerMsg>,
     available_update: Option<system::UpdateInfo>,
+    auto_update_started: bool,
     tray_icon: HICON,
     big_icon: HICON,
 }
@@ -753,24 +755,38 @@ unsafe extern "system" fn main_wnd_proc(
         WM_UPDATE_FOUND => {
             let found = PENDING_UPDATE.lock().ok().and_then(|mut g| g.take());
             if let Some(info) = found {
-                APP.with(|cell| {
+                let start_idle_timer = APP.with(|cell| {
                     if let Some(app) = cell.borrow_mut().as_mut() {
-                        if app.config.auto_check_updates {
-                            app.settings.set_update_available(Some(info.version.clone()));
-                            app.available_update = Some(info);
-                        }
+                        app.settings.set_update_available(Some(info.version.clone()));
+                        app.available_update = Some(info);
+                        app.config.auto_update && !app.auto_update_started
+                    } else {
+                        false
                     }
                 });
+                if start_idle_timer {
+                    unsafe {
+                        SetTimer(hwnd, TIMER_IDLE_UPDATE_ID, 15_000, None);
+                    }
+                }
             }
             0
         }
         WM_SETTINGS_START_UPDATE => {
             let info_opt = APP.with(|cell| {
-                cell.borrow()
-                    .as_ref()
-                    .and_then(|app| app.available_update.clone())
+                let mut guard = cell.borrow_mut();
+                let app = guard.as_mut()?;
+                if app.auto_update_started {
+                    return None;
+                }
+                let info = app.available_update.clone()?;
+                app.auto_update_started = true;
+                Some(info)
             });
             if let Some(info) = info_opt {
+                unsafe {
+                    KillTimer(hwnd, TIMER_IDLE_UPDATE_ID);
+                }
                 let main_hwnd_val = hwnd as isize;
                 thread::spawn(move || {
                     match system::download_and_launch_updater(&info) {
@@ -794,7 +810,8 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_UPDATE_FAILED => {
             APP.with(|cell| {
-                if let Some(app) = cell.borrow().as_ref() {
+                if let Some(app) = cell.borrow_mut().as_mut() {
+                    app.auto_update_started = false;
                     app.settings.set_updating(false);
                 }
             });
@@ -853,7 +870,7 @@ unsafe extern "system" fn main_wnd_proc(
                     let new_cfg = app.settings.take_config();
                     let geom_changed = new_cfg.overlay_geom != app.config.overlay_geom;
                     let lang_changed = new_cfg.language != app.config.language;
-                    let updates_changed = new_cfg.auto_check_updates != app.config.auto_check_updates;
+                    let updates_changed = new_cfg.auto_update != app.config.auto_update;
                     let appearance_changed = new_cfg.ui_language != app.config.ui_language
                         || new_cfg.theme != app.config.theme
                         || new_cfg.accent != app.config.accent
@@ -864,13 +881,15 @@ unsafe extern "system" fn main_wnd_proc(
                     app.config.save();
                     sync_hook_config(&app.config);
                     if updates_changed {
-                        if app.config.auto_check_updates {
-                            if app.available_update.is_none() {
-                                spawn_update_check(app.main_hwnd);
+                        unsafe {
+                            if app.config.auto_update
+                                && app.available_update.is_some()
+                                && !app.auto_update_started
+                            {
+                                SetTimer(app.main_hwnd, TIMER_IDLE_UPDATE_ID, 15_000, None);
+                            } else if !app.config.auto_update {
+                                KillTimer(app.main_hwnd, TIMER_IDLE_UPDATE_ID);
                             }
-                        } else {
-                            app.available_update = None;
-                            app.settings.set_update_available(None);
                         }
                     }
                     if appearance_changed {
@@ -1185,6 +1204,40 @@ unsafe extern "system" fn main_wnd_proc(
                         app.overlay.pulse_tick();
                     }
                 });
+            } else if wparam == TIMER_IDLE_UPDATE_ID {
+                let info_to_install = APP.with(|cell| {
+                    let mut guard = cell.borrow_mut();
+                    let app = guard.as_mut()?;
+                    if !app.config.auto_update
+                        || app.auto_update_started
+                        || app.recording.is_some()
+                        || app.overlay.is_paused()
+                        || app.settings.is_visible()
+                        || system::idle_seconds() < 60
+                    {
+                        return None;
+                    }
+                    let info = app.available_update.clone()?;
+                    app.auto_update_started = true;
+                    app.settings.set_updating(true);
+                    Some(info)
+                });
+                if let Some(info) = info_to_install {
+                    unsafe {
+                        KillTimer(hwnd, TIMER_IDLE_UPDATE_ID);
+                    }
+                    let main_hwnd_val = hwnd as isize;
+                    thread::spawn(move || {
+                        match system::download_and_launch_updater(&info) {
+                            Ok(()) => unsafe {
+                                PostMessageW(main_hwnd_val as HWND, WM_UPDATE_READY_EXIT, 0, 0);
+                            },
+                            Err(_) => unsafe {
+                                PostMessageW(main_hwnd_val as HWND, WM_UPDATE_FAILED, 0, 0);
+                            },
+                        }
+                    });
+                }
             }
             0
         }
@@ -1371,6 +1424,7 @@ fn main() {
             worker_tx,
             worker_rx,
             available_update: None,
+            auto_update_started: false,
             tray_icon,
             big_icon,
         });
@@ -1385,14 +1439,7 @@ fn main() {
         });
     }
 
-    let check_updates_on_start = APP.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map_or(false, |app| app.config.auto_check_updates)
-    });
-    if check_updates_on_start {
-        spawn_update_check(main_hwnd);
-    }
+    spawn_update_check(main_hwnd);
 
     let hook: HHOOK = unsafe {
         SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), ptr::null_mut(), 0)

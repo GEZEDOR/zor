@@ -8,6 +8,17 @@ use windows_sys::Win32::System::Registry::{
     RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 
+#[repr(C)]
+struct LastInputInfo {
+    cb_size: u32,
+    dw_time: u32,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CreateMutexW(
@@ -15,6 +26,21 @@ unsafe extern "system" {
         b_initial_owner: i32,
         lp_name: *const u16,
     ) -> HANDLE;
+    fn GetTickCount() -> u32;
+}
+
+pub fn idle_seconds() -> u32 {
+    let mut lii = LastInputInfo {
+        cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+        dw_time: 0,
+    };
+    unsafe {
+        if GetLastInputInfo(&mut lii) != 0 {
+            GetTickCount().wrapping_sub(lii.dw_time) / 1000
+        } else {
+            0
+        }
+    }
 }
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
