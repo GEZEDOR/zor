@@ -20,7 +20,7 @@
 Press a hotkey anywhere, speak in English or Russian, and ZOR types your words directly where your cursor is. No cloud, no telemetry, ~1.8 MB executable.
 
 <p align="center">
-  <img src="assets/overlay-preview.png" width="460" alt="ZOR floating overlay preview" />
+  <img src="assets/preview.png" width="680" alt="ZOR UI and live overlay preview" />
 </p>
 
 ## Features
@@ -110,7 +110,7 @@ MIT
 Нажми горячую клавишу в любом окне, скажи текст на русском или английском, и ZOR сразу вставит его туда, где стоит курсор. Без облака и телеметрии, исполняемый файл весит ~1.8 МБ.
 
 <p align="center">
-  <img src="assets/overlay-preview.png" width="460" alt="Превью плавающей панели ZOR" />
+  <img src="assets/preview.png" width="680" alt="Интерфейс ZOR и превью панели" />
 </p>
 
 ## Возможности
